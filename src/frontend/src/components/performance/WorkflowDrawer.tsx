@@ -27,6 +27,16 @@ export interface WorkflowItem {
   stages?: Array<{ stage: string; ci_name: string; catalog_url: string }>
 }
 
+// Dates in the past-retirements list; a missing value reads as unknown rather
+// than "Invalid Date".
+function historyDate(value?: string | null): string {
+  if (!value) return 'unknown date'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
 function ReplacementPicker({
   value,
   displayName,
@@ -214,6 +224,9 @@ export function WorkflowDrawer({ item, itemWindow, onClose, onChanged }: {
   const [jiraStatus, setJiraStatus] = useState<{ status?: string; resolution?: string } | null>(null)
   const [windowMetrics, setWindowMetrics] = useState<Partial<WorkflowItem> | null>(null)
   const [metricsWindow, setMetricsWindow] = useState<string | null>(null)
+  // Kept last so the useState order above stays stable for the tests' index-based
+  // helper: revived (past) workflows of the same catalog family.
+  const [history, setHistory] = useState<RetirementWorkflow[]>([])
 
   useEffect(() => {
     const loadWorkflow = async () => {
@@ -221,8 +234,9 @@ export function WorkflowDrawer({ item, itemWindow, onClose, onChanged }: {
       setEmailTemplate(null)
       setActionError(null)
       try {
-        const { workflow, metrics, metrics_window } = await api.getRetirementWorkflow(item.catalog_base_name)
+        const { workflow, metrics, metrics_window, history: pastWorkflows } = await api.getRetirementWorkflow(item.catalog_base_name)
         setDrawerWorkflow(workflow)
+        setHistory(pastWorkflows || [])
         setWindowMetrics(metrics as Partial<WorkflowItem> | null)
         setMetricsWindow(metrics ? metrics_window : null)
         setApprovalReason(workflow?.approval_reason || '')
@@ -967,6 +981,58 @@ RHDP Content Team`
                   </StepperStep>
                 </div>
               </div>
+
+              {/* ── Past Retirements (revived workflows) ── */}
+              {history.length > 0 && (
+                <details className="ret-drawer-section">
+                  <summary className="ret-drawer-section__title" style={{ cursor: 'pointer' }}>
+                    {`Past retirements (${history.length})`}
+                  </summary>
+                  {history.map(past => (
+                    <div
+                      key={past.id ?? `${past.content_id}-${past.revived_at}`}
+                      style={{ borderTop: '1px solid var(--border-section)', marginTop: '6px', paddingTop: '6px', fontSize: '12px' }}
+                    >
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+                        <span>Retired {historyDate(past.step_retired_at)}</span>
+                        <span>·</span>
+                        {past.jira_key ? (
+                          <a href={`https://redhat.atlassian.net/browse/${past.jira_key}`}
+                            target="_blank" rel="noreferrer" className="ret-jira-link">
+                            Jira {past.jira_key}
+                          </a>
+                        ) : (
+                          <span style={{ color: 'var(--text-muted)' }}>No Jira</span>
+                        )}
+                        <span>·</span>
+                        <span>Revived {historyDate(past.revived_at)}</span>
+                      </div>
+                      {past.revived_reason && (
+                        <div style={{ color: 'var(--text-muted)', marginTop: '2px' }}>{past.revived_reason}</div>
+                      )}
+                      {past.replacement_ci && (
+                        <div style={{ marginTop: '2px' }}>
+                          <span style={{ color: 'var(--text-muted)' }}>Replacement: </span>
+                          <span style={{ color: 'var(--text-secondary)' }}>{past.replacement_name || past.replacement_ci}</span>
+                        </div>
+                      )}
+                      {(past.agv_notice_pr_url || past.agv_retire_pr_url || past.agv_revert_pr_url) && (
+                        <div style={{ display: 'flex', gap: '8px', marginTop: '2px' }}>
+                          {past.agv_notice_pr_url && (
+                            <a href={past.agv_notice_pr_url} target="_blank" rel="noreferrer" className="ret-jira-link">Notice PR</a>
+                          )}
+                          {past.agv_retire_pr_url && (
+                            <a href={past.agv_retire_pr_url} target="_blank" rel="noreferrer" className="ret-jira-link">Removal PR</a>
+                          )}
+                          {past.agv_revert_pr_url && (
+                            <a href={past.agv_revert_pr_url} target="_blank" rel="noreferrer" className="ret-jira-link">Revert PR</a>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </details>
+              )}
 
               {/* ── Action Error ── */}
               {cleanupError && (

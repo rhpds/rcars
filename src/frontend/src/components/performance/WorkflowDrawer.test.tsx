@@ -205,3 +205,43 @@ it('shows Jira delivery problems from an edit as an action error', async () => {
 
   expect(hooks.setters.some(setter => setter.mock.calls.some(args => JSON.stringify(args).includes('retry pending')))).toBe(true)
 })
+
+const PAST_RETIREMENT = {
+  id: 7,
+  catalog_base_name: 'example.item',
+  content_id: 'babylon:example.item.prod',
+  status: 'retired',
+  step_retired_at: '2026-09-01T00:00:00Z',
+  revived_at: '2026-09-20T00:00:00Z',
+  revived_reason: 'CatalogItem returned (catalog refresh)',
+  jira_key: 'RHDPCD-9002',
+  jira_project: 'RHDPCD',
+  replacement_ci: 'example.replacement',
+  replacement_name: 'Replacement Item',
+  agv_retire_pr_url: 'https://example.com/pull/2',
+  created_at: '2026-08-01T00:00:00Z',
+  updated_at: '2026-09-20T00:00:00Z',
+} as RetirementWorkflow
+
+it('lists past retirements from the workflow history', () => {
+  // history is the last useState; see the state order in WorkflowDrawer.
+  hooks.stateOverrides = { 21: [PAST_RETIREMENT] }
+  const tree = WorkflowDrawer({ item: { catalog_base_name: 'example.item', display_name: 'Example', provisions: 0, unique_users: 0, experiences: 0, success_ratio: 0 }, onClose: vi.fn(), onChanged: vi.fn() })
+
+  expect(hasText(tree, 'Past retirements (1)')).toBe(true)
+  expect(findLink(tree, 'https://redhat.atlassian.net/browse/RHDPCD-9002')).toBeDefined()
+  expect(findLink(tree, 'https://example.com/pull/2')).toBeDefined()
+  expect(hasText(tree, 'CatalogItem returned (catalog refresh)')).toBe(true)
+  expect(hasText(tree, 'Replacement Item')).toBe(true)
+})
+
+it('loads past retirements from the workflow response', async () => {
+  vi.mocked(api.getRetirementWorkflow).mockResolvedValue({
+    workflow: null, metrics: null, metrics_window: null, history: [PAST_RETIREMENT],
+  })
+  WorkflowDrawer({ item: { catalog_base_name: 'example.item', display_name: 'Example' }, onClose: vi.fn(), onChanged: vi.fn() })
+
+  await act(async () => { hooks.effects[0]() })
+
+  expect(hooks.setters[21]).toHaveBeenCalledWith([PAST_RETIREMENT])
+})

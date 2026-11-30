@@ -360,13 +360,16 @@ async def performance_dashboard(
     "/retirement/workflow/{base_name}",
     tags=["Retirement"],
     summary="Get retirement workflow",
-    description="Returns the current retirement workflow state for a catalog item. Curator-only.",
+    description="Returns the current retirement workflow state for a catalog item, plus its revived (past) workflows. Curator-only.",
     response_model=WorkflowGetResponse,
 )
 async def get_workflow(base_name: str, request: Request, user: str = Depends(require_curator)):
     db = request.app.state.db
     content_id = _base_name_to_content_id(base_name, db, include_retired=True)
-    wf = db.get_retirement_workflow(content_id) if content_id else None
+    # One read for both halves: a revive committed mid-request must not make a
+    # workflow show up as current and as history at the same time.
+    wf, history = (db.get_retirement_workflow_with_history(content_id)
+                   if content_id else (None, []))
     metrics = _retirement_metrics(db.get_performance_channels(content_id) or []) if content_id else None
     if metrics is None:
         # Items without a prod stage have usage only in nonprod_usage
@@ -375,6 +378,7 @@ async def get_workflow(base_name: str, request: Request, user: str = Depends(req
         "workflow": wf,
         "metrics": metrics,
         "metrics_window": RETIREMENT_METRICS_WINDOW,
+        "history": history,
     }
 
 
