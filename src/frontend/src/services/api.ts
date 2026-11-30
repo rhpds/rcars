@@ -105,6 +105,11 @@ export const api = {
     }),
   flagItem: (ciName: string) =>
     request<{ status: string }>(`/catalog/${encodeURIComponent(ciName)}/flag`, { method: 'POST' }),
+  setHiddenFromAdvisor: (ciName: string, hidden: boolean) =>
+    request<{ status: string }>(`/catalog/${encodeURIComponent(ciName)}/hide-from-advisor`, {
+      method: 'PUT',
+      body: JSON.stringify({ hidden }),
+    }),
   setContentPath: (ciName: string, path: string | null) =>
     request<{ status: string; content_path: string | null; job_id: string }>(`/catalog/${encodeURIComponent(ciName)}/content-path`, {
       method: 'POST',

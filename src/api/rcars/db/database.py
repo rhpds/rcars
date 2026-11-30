@@ -677,6 +677,11 @@ CREATE TABLE IF NOT EXISTS catalog_family_members (
 );
 CREATE INDEX IF NOT EXISTS idx_catalog_family_members_member ON catalog_family_members(member_content_id);
 
+-- Curator "Hide from Advisor" flag (RHDPCD-2300). Advisor retrieval drops the
+-- item and every member of its family; Browse and curator views still show it.
+ALTER TABLE content_entities ADD COLUMN IF NOT EXISTS hidden_from_advisor
+    BOOLEAN NOT NULL DEFAULT FALSE;
+
 -- Retirement history (RHDPCD-2331), step 1 of 2: a workflow that comes back
 -- keeps its row. revived_at set = closed because the item returned; NULL = the
 -- current workflow. Nothing reads these columns yet, so old code keeps working
@@ -2351,6 +2356,30 @@ class Database:
                 "= COALESCE(ce.stage_key, ce.content_id))"
             )
 
+        # Curator hide (RHDPCD-2300). A hidden item and every member of its
+        # family disappear from Advisor. Family = same catalog_family_members
+        # row: the hidden item is the virtual CI, a member of the card's virtual
+        # CI, or a sibling member of it. Browse does not use this predicate.
+        hidden_filter = """
+                  AND NOT EXISTS (
+                      SELECT 1 FROM content_entities h
+                      WHERE h.hidden_from_advisor
+                        AND (
+                            h.content_id = ce.content_id
+                            OR EXISTS (
+                                SELECT 1 FROM catalog_family_members hd
+                                WHERE hd.virtual_content_id = h.content_id
+                                  AND hd.member_content_id = ce.content_id)
+                            OR EXISTS (
+                                SELECT 1 FROM catalog_family_members ha
+                                JOIN catalog_family_members hb
+                                  ON hb.virtual_content_id = ha.virtual_content_id
+                                WHERE ha.member_content_id = h.content_id
+                                  AND (hb.member_content_id = ce.content_id
+                                       OR hb.virtual_content_id = ce.content_id))
+                        )
+                  )"""
+
         sql = f"""
                   AND ce.retired_at IS NULL
                   AND ce.content_id NOT LIKE 'babylon:tests.%%'
@@ -2358,7 +2387,8 @@ class Database:
                   {stage_filter}
                   {zt_filter}
                   {scope_filter}
-                  {retiring_filter}"""
+                  {retiring_filter}
+                  {hidden_filter}"""
         return sql, [*ct_params, *stage_params, *scope_params]
 
     def search_embeddings(
@@ -2620,6 +2650,15 @@ class Database:
                 conn.execute(
                     "UPDATE showroom_analysis SET enrichment_review_needed = %s WHERE content_id = %s",
                     (needed, content_id))
+            conn.commit()
+
+    def set_hidden_from_advisor(self, content_id: str, hidden: bool) -> None:
+        """Set the curator flag that removes an item and its family from Advisor."""
+        with self._pool.connection() as conn:
+            conn.execute(
+                "UPDATE content_entities SET hidden_from_advisor = %s WHERE content_id = %s",
+                (hidden, content_id),
+            )
             conn.commit()
 
     def set_curated_duration(self, content_id: str, duration_min: int | None, updated_by: str | None = None) -> None:

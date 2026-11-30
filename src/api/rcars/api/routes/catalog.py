@@ -408,6 +408,39 @@ async def flag_item(identifier: str, request: Request, user: str = Depends(requi
     return {"status": "ok"}
 
 
+class HideFromAdvisorRequest(BaseModel):
+    hidden: bool
+
+
+@router.put(
+    "/{identifier}/hide-from-advisor",
+    summary="Hide an item from Advisor",
+    description=(
+        "Sets or clears the curator flag that removes a catalog item from Advisor "
+        "results. Every member of the item's catalog family is hidden with it. "
+        "Browse and curator views still show the item. Curator-only."
+    ),
+    response_model=StatusResponse,
+    responses={404: {"description": "Catalog item not found"}},
+)
+async def set_hidden_from_advisor(
+    identifier: str, body: HideFromAdvisorRequest, request: Request,
+    user: str = Depends(require_curator),
+):
+    db = request.app.state.db
+    # The flag belongs to the item the curator clicked, not to its content owner:
+    # Advisor hides the item's whole catalog family either way.
+    content_id = _resolve_to_content_id(identifier, db)
+    db.set_hidden_from_advisor(content_id, body.hidden)
+    item = db.get_babylon_item(content_id)
+    ci_name = (item or {}).get("ci_name") or content_id
+    if body.hidden:
+        db.log_action(ci_name, "advisor_hidden", user, "Hidden from Advisor results")
+    else:
+        db.log_action(ci_name, "advisor_shown", user, "Shown in Advisor results")
+    return {"status": "ok"}
+
+
 class OverrideUrlRequest(BaseModel):
     url: str = Field(max_length=500, pattern=r'^https?://')
 
