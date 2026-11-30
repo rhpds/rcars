@@ -178,15 +178,18 @@ def _resolve_item_by_name(ref: str, db: Database, stages: list[str],
             item_name = (item.get("display_name") or "").lower()
             if item_name and (item_name in ref.lower() or ref.lower() in item_name):
                 return {"item": item}
-            ties = [t for t in _find_keyword_ties(db, words, item, stages)
+            ties = [t for t in (_find_keyword_ties(db, words, item, stages) or [])
                     if t["content_id"] not in hidden]
             if ties:
                 return {"guesses": ties}
             return {"item": item}
     embed = embed_fn or generate_embedding
-    guesses = [g for g in db.search_embeddings(embed(ref, prefix="search_query"),
-                                               limit=3, stages=stages, exclude_retiring=False)
-               if g["content_id"] not in hidden]
+    # Fetch past the hidden items, then cut to the 3 suggestions, so they never
+    # use up a clarification slot (RHDPCD-2300).
+    candidates = db.search_embeddings(embed(ref, prefix="search_query"),
+                                      limit=3 + len(hidden), stages=stages,
+                                      exclude_retiring=False)
+    guesses = [g for g in candidates if g["content_id"] not in hidden][:3]
     ref_lower = ref.lower()
     for g in guesses:
         g_name = (g.get("display_name") or "").lower()

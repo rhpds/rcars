@@ -7,13 +7,11 @@ and clear the flag; every change is written to the action log with their email.
 import os
 from unittest.mock import Mock
 
-import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
 from rcars.api.app import create_app
 from rcars.config import Settings
-from rcars.db.database import Database
 from rcars.services.recommender import vector_search
 from tests.showroom_helpers import db  # noqa: F401  (fixture)
 
@@ -308,32 +306,38 @@ def test_browse_list_marks_an_item_hidden_by_its_family(curator_client, db):
     assert items[anchor]["advisor_hidden_by"] == "list-vci.prod"
 
 
-@pytest.fixture
-def clean_db():
-    """A table-dropping database, for tests that must not see other fixtures' rows."""
-    with psycopg.connect(TEST_DB_URL, autocommit=True) as conn:
-        conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
-        for row in conn.execute(
-                "SELECT tablename FROM pg_tables WHERE schemaname='public'").fetchall():
-            conn.execute(f"DROP TABLE IF EXISTS {row[0]} CASCADE")
-    database = Database(TEST_DB_URL)
-    database.create_schema()
-    yield database
-    database.close()
-
-
-def test_unmatched_reference_suggestions_skip_hidden_items(clean_db):
+def test_unmatched_reference_suggestions_skip_hidden_items(db):
     from rcars.services.chat.router import _resolve_item_by_name
-    visible = item(clean_db, "router-visible.prod", display="Container Security Workshop")
-    hidden = item(clean_db, "router-hidden.prod", display="Container Security Lab")
-    embed(clean_db, visible)
-    embed(clean_db, hidden)
-    clean_db.set_hidden_from_advisor(hidden, True)
+    visible = item(db, "router-visible.prod", display="Zorblax Quuxinator Frobnicate Alpha")
+    hidden = item(db, "router-hidden.prod", display="Zorblax Quuxinator Frobnicate Beta")
+    db.set_hidden_from_advisor(hidden, True)
 
-    resolved = _resolve_item_by_name(
-        "Kubernetes Security", clean_db, ["prod"], embed_fn=lambda *a, **k: [0.01] * 768)
+    resolved = _resolve_item_by_name("Zorblax Frobnicate Quuxinator", db, ["prod"])
 
     assert {g["content_id"] for g in resolved["guesses"]} == {visible}
+
+
+def test_single_keyword_match_does_not_crash(db):
+    from rcars.services.chat.router import _resolve_item_by_name
+    only = item(db, "router-only.prod", display="Zorblax Quuxinator Frobnicate Alpha")
+
+    resolved = _resolve_item_by_name("Zorblax Frobnicate Quuxinator", db, ["prod"])
+
+    assert resolved["item"]["content_id"] == only
+
+
+def test_hidden_items_do_not_take_the_suggestion_slots(db, monkeypatch):
+    from rcars.services.chat import router
+    rows = [{"content_id": f"babylon:{P}slot-{i}.prod", "display_name": f"Slot {i}"}
+            for i in range(4)]
+    hidden = {r["content_id"] for r in rows[:3]}
+    monkeypatch.setattr(db, "get_hidden_advisor_content_ids", lambda: hidden)
+    monkeypatch.setattr(db, "search_embeddings", lambda *a, limit=None, **k: rows[:limit])
+
+    resolved = router._resolve_item_by_name(
+        "Zorblax", db, ["prod"], embed_fn=lambda *a, **k: [0.01] * 768)
+
+    assert [g["content_id"] for g in resolved["guesses"]] == [rows[3]["content_id"]]
 
 
 def test_detail_reports_the_item_that_hides_it(curator_client, db):

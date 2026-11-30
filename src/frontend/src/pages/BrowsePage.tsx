@@ -263,6 +263,7 @@ function CuratorDrawer({
   onFlag,
   hidden,
   hiddenBy,
+  hiddenLoading,
   onToggleHidden,
   analyzing,
   onAnalyze,
@@ -296,6 +297,7 @@ function CuratorDrawer({
   onFlag: () => void
   hidden: boolean
   hiddenBy: string | null
+  hiddenLoading: boolean
   onToggleHidden: () => void
   analyzing: boolean
   onAnalyze: () => void
@@ -472,10 +474,12 @@ function CuratorDrawer({
             <button
               className="browse-btn-action"
               onClick={onToggleHidden}
-              disabled={Boolean(hiddenBy) && !hidden}
+              disabled={hiddenLoading || (Boolean(hiddenBy) && !hidden)}
               title="Hidden items and their whole catalog family leave Advisor results."
             >
-              {hidden ? 'Show in Advisor' : hiddenBy ? 'Hidden from Advisor' : 'Hide from Advisor'}
+              {hiddenLoading
+                ? 'Checking visibility...'
+                : hidden ? 'Show in Advisor' : hiddenBy ? 'Hidden from Advisor' : 'Hide from Advisor'}
             </button>
             <button
               className="browse-btn-action"
@@ -582,6 +586,7 @@ export function BrowsePage() {
 
   // Curator editing state
   const [drawerItem, setDrawerItem] = useState<string | null>(null)
+  const [drawerLoading, setDrawerLoading] = useState(false)
   // Base components merged into a published CI are hidden from Performance
   // and Non-Prod, so Browse is where curators start their retirement.
   const [retireItem, setRetireItem] = useState<WorkflowItem | null>(null)
@@ -884,10 +889,15 @@ export function BrowsePage() {
   }
 
   const handleOpenDrawer = async (ciName: string) => {
+    setDrawerLoading(true)
     setDrawerItem(ciName)
-    // Family visibility can change through another item's flag; read it fresh.
-    const detail = await api.getCatalogItem(ciName) as ItemDetail
-    setItemDetails(prev => ({ ...prev, [ciName]: detail }))
+    try {
+      // Family visibility can change through another item's flag; read it fresh.
+      const detail = await api.getCatalogItem(ciName) as ItemDetail
+      setItemDetails(prev => ({ ...prev, [ciName]: detail }))
+    } finally {
+      setDrawerLoading(false)
+    }
   }
 
   /* ── Render ── */
@@ -1417,6 +1427,7 @@ export function BrowsePage() {
           onFlag={() => handleFlag(drawerItem)}
           hidden={drawerDetail.hidden_from_advisor ?? false}
           hiddenBy={drawerDetail.advisor_hidden_by ?? null}
+          hiddenLoading={drawerLoading}
           onToggleHidden={() => handleToggleHidden(drawerItem)}
           analyzing={analyzing === drawerItem}
           onAnalyze={() => handleAnalyze(drawerItem)}
