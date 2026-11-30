@@ -758,9 +758,7 @@ _REVIVE_FAMILY_WORKFLOWS_SQL = """
 """
 
 _FAMILY_WORKFLOWS_SQL = """
-    SELECT rw.id, rw.content_id, rw.status, rw.step_retired_at, rw.revived_at,
-           rw.agv_retire_pr_url, rw.jira_key,
-           COALESCE(ce.stage_key, ce.content_id) AS family
+    SELECT rw.*, COALESCE(ce.stage_key, ce.content_id) AS family
     FROM retirement_workflow rw
     JOIN content_entities ce ON ce.content_id = rw.content_id
     WHERE COALESCE(ce.stage_key, ce.content_id) = ANY(%s)

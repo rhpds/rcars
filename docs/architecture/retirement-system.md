@@ -223,7 +223,7 @@ Workflow completion and catalog visibility are separate:
 
 During a successful Babylon refresh, missing items are soft-deleted with a retirement reason, while their analysis, embeddings, workload mappings, and notes remain available. An empty catalog scan is guarded against mass retirement. When no active stage siblings remain, catalog retirement can also complete associated workflows, even without an RCARS-created removal PR.
 
-Active catalog queries normally exclude soft-deleted items. Curators can include them through the Browse **Show Retired** control; item detail and retirement reporting remain available. If an item reappears in a later scan, RCARS clears its catalog retirement markers and closes the family's current retired workflow as revived: the row keeps its status, retirement step, and Jira link, and gets `revived_at` and `revived_reason`. The item then shows again as active, and the old retirement stays available as history. See [Retirement History](#retirement-history).
+Active catalog queries normally exclude soft-deleted items. Curators can include them through the Browse **Show Retired** control; item detail and retirement reporting remain available. If an item reappears in a later scan, RCARS clears its catalog retirement markers and closes the family's current retired workflow as revived: the row keeps its status, retirement step, and Jira link, and gets `revived_at` and `revived_reason`. The item then shows again as active, and the old retirement stays available as history. See [Retirement History](retirement-history.md).
 
 ## Retirement History
 
