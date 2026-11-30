@@ -765,6 +765,24 @@ _FAMILY_WORKFLOWS_SQL = """
     ORDER BY rw.id
 """
 
+# Current workflow for one content_id plus the family's revived history, in one
+# statement. One statement is one snapshot under READ COMMITTED, so a revive
+# committed while the drawer loads cannot put the same row in both lists.
+_CURRENT_AND_HISTORY_SQL = """
+    WITH target AS (
+        SELECT COALESCE(stage_key, content_id) AS family
+        FROM content_entities
+        WHERE content_id = %(content_id)s
+    )
+    SELECT rw.*, COALESCE(ce.stage_key, ce.content_id) AS family
+    FROM retirement_workflow rw
+    JOIN content_entities ce ON ce.content_id = rw.content_id
+    JOIN target t ON COALESCE(ce.stage_key, ce.content_id) = t.family
+    WHERE rw.revived_at IS NOT NULL
+       OR (rw.content_id = %(content_id)s AND rw.revived_at IS NULL)
+    ORDER BY rw.id
+"""
+
 
 def _prefix_overlap(query_words: set[str], name_words: set[str], min_prefix: int = 4) -> int:
     """Count keyword matches allowing prefix matching for words >= min_prefix chars."""
@@ -4357,6 +4375,21 @@ class Database:
                     (content_id,),
                 )
                 return cur.fetchone()
+
+    def get_retirement_workflow_with_history(
+            self, content_id: str) -> tuple[dict | None, list[dict]]:
+        """Current workflow for content_id plus the family's revived history.
+
+        Both lists come from one statement, so they share one snapshot. A
+        revive committed while the caller reads cannot make a workflow appear
+        as current and as history at the same time.
+        """
+        with self._pool.connection() as conn:
+            rows = conn.execute(
+                _CURRENT_AND_HISTORY_SQL, {"content_id": content_id}).fetchall()
+        current = next((row for row in rows if row["revived_at"] is None), None)
+        history = [row for row in rows if row["revived_at"] is not None]
+        return current, history
 
     def get_sibling_retirement_status(self, content_id: str) -> dict:
         """Approved retirement for an item or its stage siblings (see _SIBLING_RETIREMENT_JOIN)."""

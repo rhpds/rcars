@@ -42,7 +42,7 @@ A history row keeps its original `status`, `step_retired_at`, `jira_key`, PR URL
 
 A revive is a closed flag, not a new `status` value. Status derivation and every `status = 'retired'` check continue to work. A returned item shows again as active, with no retirement badge.
 
-**Every reader and writer uses the current row only** (`revived_at IS NULL`). This rule keeps a history row from adding a badge, hiding an item, duplicating a list row, or being swept again. The Jira event stream is unchanged: its identity is `(content_id, workflow_created_at)`, so a later workflow starts a separate stream.
+**Every reader and writer uses the current row only** (`revived_at IS NULL`). This rule keeps a history row from adding a badge, hiding an item, duplicating a list row, or being swept again. The one exception is the drawer history read: `GET /api/v1/analysis/retirement/workflow/{base_name}` also returns the family's revived rows, so curators can see past retirements. That read gets the current row and the history rows in one statement, so both halves share one database snapshot and a concurrent revive cannot put a workflow in both lists. The Jira event stream is unchanged: its identity is `(content_id, workflow_created_at)`, so a later workflow starts a separate stream.
 
 ## How a revive is detected
 
