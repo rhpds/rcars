@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contentTypeParam, isArchitecture, isZtItem, itemKey, retirementBaseName, toggleValue } from './helpers'
+import { advisorHideToggle, contentTypeParam, isArchitecture, isZtItem, itemKey, retirementBaseName, toggleValue } from './helpers'
 
 describe('contentTypeParam', () => {
   it('sends the explicit hands-on set by default', () => {
@@ -17,6 +17,35 @@ describe('contentTypeParam', () => {
 
   it('falls back to the hands-on default when nothing is selected', () => {
     expect(contentTypeParam(new Set())).toBe('lab,demo,sandbox')
+  })
+})
+
+describe('advisorHideToggle', () => {
+  it('stays disabled while the drawer visibility request is in flight', () => {
+    expect(advisorHideToggle(false, null, 'loading')).toEqual(
+      { label: 'Checking visibility...', disabled: true })
+    expect(advisorHideToggle(false, 'Virt Lab', 'loading').disabled).toBe(true)
+  })
+
+  it('stays disabled when the request failed, so stale visibility cannot hide again', () => {
+    expect(advisorHideToggle(false, null, 'error')).toEqual(
+      { label: 'Visibility unavailable', disabled: true })
+    expect(advisorHideToggle(true, null, 'error').disabled).toBe(true)
+  })
+
+  it('offers Show in Advisor only after a successful request for a direct hide', () => {
+    expect(advisorHideToggle(true, 'Virt Lab', 'ready')).toEqual(
+      { label: 'Show in Advisor', disabled: false })
+  })
+
+  it('is disabled when another item already hides this one', () => {
+    expect(advisorHideToggle(false, 'Virt Lab', 'ready')).toEqual(
+      { label: 'Hidden from Advisor', disabled: true })
+  })
+
+  it('offers Hide when the item is visible', () => {
+    expect(advisorHideToggle(false, null, 'ready')).toEqual(
+      { label: 'Hide from Advisor', disabled: false })
   })
 })
 

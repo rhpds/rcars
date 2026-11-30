@@ -10,8 +10,8 @@ import { WorkflowDrawer, type WorkflowItem } from '../components/performance/Wor
 import { fmtTargetDate, isInProgress, isRecommended } from '../components/performance/RetirementBadge'
 import {
   contentTypeParam, isArchitecture, isZtItem, itemKey, assetTypeLabel, retirementBaseName,
-  architectureDetailUrl, architectureSubline, toggleValue,
-  type ContentFormat,
+  architectureDetailUrl, architectureSubline, toggleValue, advisorHideToggle,
+  type ContentFormat, type AdvisorVisibilityStatus,
 } from './browse/helpers'
 import { labelDisplay } from '../utils/labelFilters'
 
@@ -263,8 +263,9 @@ function CuratorDrawer({
   onFlag,
   hidden,
   hiddenBy,
-  hiddenLoading,
+  hiddenStatus,
   onToggleHidden,
+  onRetryHidden,
   analyzing,
   onAnalyze,
   onClose,
@@ -297,8 +298,9 @@ function CuratorDrawer({
   onFlag: () => void
   hidden: boolean
   hiddenBy: string | null
-  hiddenLoading: boolean
+  hiddenStatus: AdvisorVisibilityStatus
   onToggleHidden: () => void
+  onRetryHidden: () => void
   analyzing: boolean
   onAnalyze: () => void
   onClose: () => void
@@ -307,6 +309,7 @@ function CuratorDrawer({
   const [savedUrl, setSavedUrl] = useState(false)
   const [savedPath, setSavedPath] = useState(false)
   const [savedSource, setSavedSource] = useState(false)
+  const hideToggle = advisorHideToggle(hidden, hiddenBy, hiddenStatus)
   const [sourceError, setSourceError] = useState('')
   const flashSave = (setter: (v: boolean) => void) => { setter(true); setTimeout(() => setter(false), 1500) }
   const saveAnalysisSource = () => {
@@ -474,13 +477,14 @@ function CuratorDrawer({
             <button
               className="browse-btn-action"
               onClick={onToggleHidden}
-              disabled={hiddenLoading || (Boolean(hiddenBy) && !hidden)}
+              disabled={hideToggle.disabled}
               title="Hidden items and their whole catalog family leave Advisor results."
             >
-              {hiddenLoading
-                ? 'Checking visibility...'
-                : hidden ? 'Show in Advisor' : hiddenBy ? 'Hidden from Advisor' : 'Hide from Advisor'}
+              {hideToggle.label}
             </button>
+            {hiddenStatus === 'error' && (
+              <button className="browse-btn-action" onClick={onRetryHidden}>Retry</button>
+            )}
             <button
               className="browse-btn-action"
               onClick={onFlag}
@@ -586,7 +590,8 @@ export function BrowsePage() {
 
   // Curator editing state
   const [drawerItem, setDrawerItem] = useState<string | null>(null)
-  const [drawerLoading, setDrawerLoading] = useState(false)
+  const [drawerVisibility, setDrawerVisibility] = useState<AdvisorVisibilityStatus>('loading')
+  const drawerRequestRef = useRef<string | null>(null)
   // Base components merged into a published CI are hidden from Performance
   // and Non-Prod, so Browse is where curators start their retirement.
   const [retireItem, setRetireItem] = useState<WorkflowItem | null>(null)
@@ -880,24 +885,31 @@ export function BrowsePage() {
     fetchItems(page)
   }
 
+  const refreshDrawerVisibility = async (ciName: string) => {
+    // Only the CURRENT drawer request may unlock the toggle. A late response
+    // for a drawer the curator already left must not.
+    drawerRequestRef.current = ciName
+    setDrawerVisibility('loading')
+    try {
+      const detail = await api.getCatalogItem(ciName) as ItemDetail
+      setItemDetails(prev => ({ ...prev, [ciName]: detail }))
+      if (drawerRequestRef.current === ciName) setDrawerVisibility('ready')
+    } catch {
+      if (drawerRequestRef.current === ciName) setDrawerVisibility('error')
+    }
+  }
+
   const handleToggleHidden = async (ciName: string) => {
     const next = !itemDetails[ciName]?.hidden_from_advisor
     await api.setHiddenFromAdvisor(ciName, next)
-    const detail = await api.getCatalogItem(ciName) as ItemDetail
-    setItemDetails(prev => ({ ...prev, [ciName]: detail }))
     fetchItems(page)
+    await refreshDrawerVisibility(ciName)
   }
 
   const handleOpenDrawer = async (ciName: string) => {
-    setDrawerLoading(true)
     setDrawerItem(ciName)
-    try {
-      // Family visibility can change through another item's flag; read it fresh.
-      const detail = await api.getCatalogItem(ciName) as ItemDetail
-      setItemDetails(prev => ({ ...prev, [ciName]: detail }))
-    } finally {
-      setDrawerLoading(false)
-    }
+    // Family visibility can change through another item's flag; read it fresh.
+    await refreshDrawerVisibility(ciName)
   }
 
   /* ── Render ── */
@@ -1427,8 +1439,9 @@ export function BrowsePage() {
           onFlag={() => handleFlag(drawerItem)}
           hidden={drawerDetail.hidden_from_advisor ?? false}
           hiddenBy={drawerDetail.advisor_hidden_by ?? null}
-          hiddenLoading={drawerLoading}
+          hiddenStatus={drawerVisibility}
           onToggleHidden={() => handleToggleHidden(drawerItem)}
+          onRetryHidden={() => refreshDrawerVisibility(drawerItem)}
           analyzing={analyzing === drawerItem}
           onAnalyze={() => handleAnalyze(drawerItem)}
           onClose={() => setDrawerItem(null)}
