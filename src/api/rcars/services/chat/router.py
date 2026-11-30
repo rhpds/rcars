@@ -169,6 +169,8 @@ def _resolve_item_by_name(ref: str, db: Database, stages: list[str],
     exact = db.find_catalog_item_by_name(ref, stages=stages)
     if exact:
         return {"item": exact}
+    # "Did you mean" must never offer a curator-hidden item (RHDPCD-2300).
+    hidden = db.get_hidden_advisor_content_ids()
     words = _expand_vocab_aliases({w.lower() for w in re.findall(r"[a-zA-Z]{3,}", ref)} - STOP_WORDS)
     if len(words) >= 2:
         item = db.find_catalog_item_by_keyword_overlap(words, stages=stages, min_overlap=3)
@@ -176,13 +178,15 @@ def _resolve_item_by_name(ref: str, db: Database, stages: list[str],
             item_name = (item.get("display_name") or "").lower()
             if item_name and (item_name in ref.lower() or ref.lower() in item_name):
                 return {"item": item}
-            ties = _find_keyword_ties(db, words, item, stages)
+            ties = [t for t in _find_keyword_ties(db, words, item, stages)
+                    if t["content_id"] not in hidden]
             if ties:
                 return {"guesses": ties}
             return {"item": item}
     embed = embed_fn or generate_embedding
-    guesses = db.search_embeddings(embed(ref, prefix="search_query"),
-                                   limit=3, stages=stages, exclude_retiring=False)
+    guesses = [g for g in db.search_embeddings(embed(ref, prefix="search_query"),
+                                               limit=3, stages=stages, exclude_retiring=False)
+               if g["content_id"] not in hidden]
     ref_lower = ref.lower()
     for g in guesses:
         g_name = (g.get("display_name") or "").lower()

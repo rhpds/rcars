@@ -883,6 +883,13 @@ export function BrowsePage() {
     fetchItems(page)
   }
 
+  const handleOpenDrawer = async (ciName: string) => {
+    setDrawerItem(ciName)
+    // Family visibility can change through another item's flag; read it fresh.
+    const detail = await api.getCatalogItem(ciName) as ItemDetail
+    setItemDetails(prev => ({ ...prev, [ciName]: detail }))
+  }
+
   /* ── Render ── */
 
   const drawerDetail = drawerItem ? itemDetails[drawerItem] : null
@@ -1086,7 +1093,7 @@ export function BrowsePage() {
                       </div>
                     </div>
                     {(auth.isCurator || auth.isAdmin) && isExpanded && detail && (
-                      <button className="browse-btn-action" onClick={() => setDrawerItem(key)}>
+                      <button className="browse-btn-action" onClick={() => handleOpenDrawer(key)}>
                         Edit
                       </button>
                     )}

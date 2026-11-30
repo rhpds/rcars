@@ -172,8 +172,8 @@ def _collapse_families(db, rows, *, stages, include_zt, content_types, scope_con
 
     Curator-hidden items stay in ``rows`` as scoring evidence: an anchor shared
     by another family must still lift its hit to that eligible virtual CI. They
-    are never eligible themselves and are dropped as cards by the caller.
-    Returns (rows, collapse, hidden_content_ids).
+    are never eligible themselves and never become cards, and the stage-copy
+    merge only sees visible copies.
     """
     hidden = db.get_hidden_advisor_content_ids()
     covers = db.get_family_covers([r["content_id"] for r in rows])
@@ -189,8 +189,9 @@ def _collapse_families(db, rows, *, stages, include_zt, content_types, scope_con
     def displayed_hash(content_id):
         return ((db.get_card_analysis(content_id) or {}).get("content_hash"))
 
-    cards, collapse = collapse_to_cards(rows, covers, eligible_rows, stages, displayed_hash)
-    return cards, collapse, hidden
+    cards, collapse = collapse_to_cards(
+        rows, covers, eligible_rows, stages, displayed_hash, hidden=frozenset(hidden))
+    return cards, collapse
 
 
 def _owner_scope_ids(db, scope_content_ids: list[str] | None) -> list[str] | None:
@@ -261,16 +262,9 @@ def search(
     raw_hits = len(rows)
 
     # One card per family and per stage-copy group, BEFORE the final top-K cut.
-    rows, collapse, hidden = _collapse_families(
+    rows, collapse = _collapse_families(
         db, rows, stages=effective_stages, include_zt=include_zt,
         content_types=content_types, scope_content_ids=scope_content_ids, excluded=excluded)
-    if hidden:
-        # RHDPCD-2300: after the collapse, so a hidden family's anchor still
-        # lifted its hit to another eligible virtual CI, and before the top-K cut.
-        kept = [r for r in rows if r["content_id"] not in hidden]
-        log.info("advisor_hidden_exclusion", action="advisor_hidden_exclusion",
-                 hidden_count=len(hidden), rows_dropped=len(rows) - len(kept))
-        rows = kept
     if excluded:
         # RHDPCD-2298: after the collapse, so a sibling virtual CI that shares a hit
         # component with the reference still takes it in; before the scope filter and

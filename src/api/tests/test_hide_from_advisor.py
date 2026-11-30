@@ -7,11 +7,13 @@ and clear the flag; every change is written to the action log with their email.
 import os
 from unittest.mock import Mock
 
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
 from rcars.api.app import create_app
 from rcars.config import Settings
+from rcars.db.database import Database
 from rcars.services.recommender import vector_search
 from tests.showroom_helpers import db  # noqa: F401  (fixture)
 
@@ -25,10 +27,10 @@ def cid(name):
     return f"babylon:{P}{name}"
 
 
-def item(db, name, *, stage=None):
+def item(db, name, *, stage=None, display=None):
     stage = stage or name.rsplit(".", 1)[-1]
     return db.upsert_babylon_catalog_item({
-        "ci_name": f"{P}{name}", "stage": stage, "display_name": name,
+        "ci_name": f"{P}{name}", "stage": stage, "display_name": display or name,
         "showroom_url": "https://github.com/example/content", "showroom_ref": "main"})
 
 
@@ -37,6 +39,15 @@ def link(db, virtual, member, role="anchor", depth=1):
         conn.execute(
             "INSERT INTO catalog_family_members (virtual_content_id, member_content_id, role, depth) "
             "VALUES (%s, %s, %s, %s)", (virtual, member, role, depth))
+
+
+def item_with_analysis(db, name, *, stage=None, content_hash="hash"):
+    cid = item(db, name, stage=stage)
+    db.upsert_showroom_analysis({
+        "content_id": cid, "summary": f"About {name}", "modules_json": [],
+        "content_hash": content_hash})
+    db.set_scan_status(cid, "success")
+    return cid
 
 
 def embed(db, content_id):
@@ -117,6 +128,19 @@ def test_hidden_family_anchor_is_never_a_standalone_card(db, monkeypatch):
     db.set_hidden_from_advisor(v1, True)
 
     assert run_search(db, monkeypatch, [v1, v2, anchor]) == []
+
+
+def test_hidden_prod_copy_does_not_suppress_a_visible_event_copy(db, monkeypatch):
+    """Same stage_key and content: hiding the prod copy must leave the event copy."""
+    prod = item_with_analysis(db, "dup.prod", stage="prod", content_hash="same")
+    event = item_with_analysis(db, "dup.event", stage="event", content_hash="same")
+    embed(db, prod)
+    embed(db, event)
+
+    db.set_hidden_from_advisor(prod, True)
+
+    cards = run_search(db, monkeypatch, [prod, event], stages=("prod", "event"))
+    assert [c.content_id for c in cards] == [event]
 
 
 def test_hiding_one_member_hides_the_whole_family(db):
@@ -282,6 +306,34 @@ def test_browse_list_marks_an_item_hidden_by_its_family(curator_client, db):
     items = {i["content_id"]: i for i in resp.json()["items"]}
     assert items[anchor]["advisor_hidden"] is True
     assert items[anchor]["advisor_hidden_by"] == "list-vci.prod"
+
+
+@pytest.fixture
+def clean_db():
+    """A table-dropping database, for tests that must not see other fixtures' rows."""
+    with psycopg.connect(TEST_DB_URL, autocommit=True) as conn:
+        conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+        for row in conn.execute(
+                "SELECT tablename FROM pg_tables WHERE schemaname='public'").fetchall():
+            conn.execute(f"DROP TABLE IF EXISTS {row[0]} CASCADE")
+    database = Database(TEST_DB_URL)
+    database.create_schema()
+    yield database
+    database.close()
+
+
+def test_unmatched_reference_suggestions_skip_hidden_items(clean_db):
+    from rcars.services.chat.router import _resolve_item_by_name
+    visible = item(clean_db, "router-visible.prod", display="Container Security Workshop")
+    hidden = item(clean_db, "router-hidden.prod", display="Container Security Lab")
+    embed(clean_db, visible)
+    embed(clean_db, hidden)
+    clean_db.set_hidden_from_advisor(hidden, True)
+
+    resolved = _resolve_item_by_name(
+        "Kubernetes Security", clean_db, ["prod"], embed_fn=lambda *a, **k: [0.01] * 768)
+
+    assert {g["content_id"] for g in resolved["guesses"]} == {visible}
 
 
 def test_detail_reports_the_item_that_hides_it(curator_client, db):
