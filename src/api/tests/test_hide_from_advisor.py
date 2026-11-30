@@ -317,6 +317,34 @@ def test_unmatched_reference_suggestions_skip_hidden_items(db):
     assert {g["content_id"] for g in resolved["guesses"]} == {visible}
 
 
+def test_all_hidden_keyword_ties_do_not_resolve_to_a_hidden_item(db, monkeypatch):
+    from rcars.services.chat.router import _resolve_item_by_name
+    first = item(db, "tie-hidden-a.prod", display="Zorblax Quuxinator Frobnicate Alpha")
+    second = item(db, "tie-hidden-b.prod", display="Zorblax Quuxinator Frobnicate Beta")
+    db.set_hidden_from_advisor(first, True)
+    db.set_hidden_from_advisor(second, True)
+    monkeypatch.setattr(db, "search_embeddings", lambda *a, **k: [])
+
+    resolved = _resolve_item_by_name(
+        "Zorblax Frobnicate Quuxinator", db, ["prod"], embed_fn=lambda *a, **k: [0.01] * 768)
+
+    assert "item" not in resolved
+    assert resolved["guesses"] == []
+
+
+def test_single_hidden_keyword_match_does_not_resolve(db, monkeypatch):
+    from rcars.services.chat.router import _resolve_item_by_name
+    only = item(db, "single-hidden.prod", display="Zorblax Quuxinator Frobnicate Alpha")
+    db.set_hidden_from_advisor(only, True)
+    monkeypatch.setattr(db, "search_embeddings", lambda *a, **k: [])
+
+    resolved = _resolve_item_by_name(
+        "Zorblax Frobnicate Quuxinator", db, ["prod"], embed_fn=lambda *a, **k: [0.01] * 768)
+
+    assert "item" not in resolved
+    assert resolved["guesses"] == []
+
+
 def test_single_keyword_match_does_not_crash(db):
     from rcars.services.chat.router import _resolve_item_by_name
     only = item(db, "router-only.prod", display="Zorblax Quuxinator Frobnicate Alpha")

@@ -264,6 +264,7 @@ function CuratorDrawer({
   hidden,
   hiddenBy,
   hiddenStatus,
+  hiddenError,
   onToggleHidden,
   onRetryHidden,
   analyzing,
@@ -299,6 +300,7 @@ function CuratorDrawer({
   hidden: boolean
   hiddenBy: string | null
   hiddenStatus: AdvisorVisibilityStatus
+  hiddenError: string
   onToggleHidden: () => void
   onRetryHidden: () => void
   analyzing: boolean
@@ -474,6 +476,11 @@ function CuratorDrawer({
                 Hidden from Advisor by {hiddenBy}.
               </div>
             )}
+            {hiddenError && (
+              <div role="alert" style={{ color: 'var(--pf-t--global--text--color--status--danger--default, #c9190b)', fontSize: '0.9em' }}>
+                {hiddenError}
+              </div>
+            )}
             <button
               className="browse-btn-action"
               onClick={onToggleHidden}
@@ -591,6 +598,7 @@ export function BrowsePage() {
   // Curator editing state
   const [drawerItem, setDrawerItem] = useState<string | null>(null)
   const [drawerVisibility, setDrawerVisibility] = useState<AdvisorVisibilityStatus>('loading')
+  const [hiddenSaveError, setHiddenSaveError] = useState('')
   const drawerRequestRef = useRef<string | null>(null)
   // Base components merged into a published CI are hidden from Performance
   // and Non-Prod, so Browse is where curators start their retirement.
@@ -901,13 +909,22 @@ export function BrowsePage() {
 
   const handleToggleHidden = async (ciName: string) => {
     const next = !itemDetails[ciName]?.hidden_from_advisor
-    await api.setHiddenFromAdvisor(ciName, next)
-    fetchItems(page)
-    await refreshDrawerVisibility(ciName)
+    setHiddenSaveError('')
+    try {
+      await api.setHiddenFromAdvisor(ciName, next)
+      fetchItems(page)
+      await refreshDrawerVisibility(ciName)
+    } catch (err) {
+      setHiddenSaveError(err instanceof Error ? err.message : 'Could not save Advisor visibility')
+      // Reload the true visibility, then keep the toggle locked behind Retry.
+      await refreshDrawerVisibility(ciName)
+      setDrawerVisibility('error')
+    }
   }
 
   const handleOpenDrawer = async (ciName: string) => {
     setDrawerItem(ciName)
+    setHiddenSaveError('')
     // Family visibility can change through another item's flag; read it fresh.
     await refreshDrawerVisibility(ciName)
   }
@@ -1440,8 +1457,12 @@ export function BrowsePage() {
           hidden={drawerDetail.hidden_from_advisor ?? false}
           hiddenBy={drawerDetail.advisor_hidden_by ?? null}
           hiddenStatus={drawerVisibility}
+          hiddenError={hiddenSaveError}
           onToggleHidden={() => handleToggleHidden(drawerItem)}
-          onRetryHidden={() => refreshDrawerVisibility(drawerItem)}
+          onRetryHidden={() => {
+            setHiddenSaveError('')
+            void refreshDrawerVisibility(drawerItem)
+          }}
           analyzing={analyzing === drawerItem}
           onAnalyze={() => handleAnalyze(drawerItem)}
           onClose={() => setDrawerItem(null)}

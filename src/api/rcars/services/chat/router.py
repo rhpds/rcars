@@ -177,12 +177,17 @@ def _resolve_item_by_name(ref: str, db: Database, stages: list[str],
         if item:
             item_name = (item.get("display_name") or "").lower()
             if item_name and (item_name in ref.lower() or ref.lower() in item_name):
-                return {"item": item}
-            ties = [t for t in (_find_keyword_ties(db, words, item, stages) or [])
-                    if t["content_id"] not in hidden]
-            if ties:
-                return {"guesses": ties}
-            return {"item": item}
+                # Keyword resolution never resolves to a hidden item; fall
+                # through to the filtered embedding suggestions instead.
+                if item["content_id"] not in hidden:
+                    return {"item": item}
+            else:
+                ties = [t for t in (_find_keyword_ties(db, words, item, stages) or [])
+                        if t["content_id"] not in hidden]
+                if ties:
+                    return {"guesses": ties}
+                if item["content_id"] not in hidden:
+                    return {"item": item}
     embed = embed_fn or generate_embedding
     # Fetch past the hidden items, then cut to the 3 suggestions, so they never
     # use up a clarification slot (RHDPCD-2300).
