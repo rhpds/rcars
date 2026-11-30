@@ -41,6 +41,8 @@ interface CatalogItem {
   is_stale?: boolean
   enrichment_review_needed?: boolean
   hidden_from_advisor?: boolean
+  advisor_hidden?: boolean
+  advisor_hidden_by?: string | null
   is_agd_v2?: boolean
   agd_config?: string | null
   cloud_provider?: string | null
@@ -88,6 +90,8 @@ interface ItemDetail {
   content_path: string | null
   showroom_url_override: string | null
   hidden_from_advisor?: boolean
+  advisor_hidden?: boolean
+  advisor_hidden_by?: string | null
   scan_error_class: string | null
   scan_error: string | null
   scan_failed_at: string | null
@@ -258,6 +262,7 @@ function CuratorDrawer({
   flagged,
   onFlag,
   hidden,
+  hiddenBy,
   onToggleHidden,
   analyzing,
   onAnalyze,
@@ -290,6 +295,7 @@ function CuratorDrawer({
   flagged: boolean
   onFlag: () => void
   hidden: boolean
+  hiddenBy: string | null
   onToggleHidden: () => void
   analyzing: boolean
   onAnalyze: () => void
@@ -458,12 +464,18 @@ function CuratorDrawer({
 
           {/* Actions */}
           <div className="browse-drawer-actions">
+            {hiddenBy && !hidden && (
+              <div className="browse-drawer-help" style={{ opacity: 0.7, fontSize: '0.85em' }}>
+                Hidden from Advisor by {hiddenBy}.
+              </div>
+            )}
             <button
               className="browse-btn-action"
               onClick={onToggleHidden}
+              disabled={Boolean(hiddenBy) && !hidden}
               title="Hidden items and their whole catalog family leave Advisor results."
             >
-              {hidden ? 'Show in Advisor' : 'Hide from Advisor'}
+              {hidden ? 'Show in Advisor' : hiddenBy ? 'Hidden from Advisor' : 'Hide from Advisor'}
             </button>
             <button
               className="browse-btn-action"
@@ -1054,7 +1066,7 @@ export function BrowsePage() {
                         {isArch && <Badge className="badge-v2">{assetTypeLabel(item.asset_type)}</Badge>}
                         {!isArch && item.scan_status === 'failed' && <Badge className="badge-failed">FAILED</Badge>}
                         {item.enrichment_review_needed && <Badge className="badge-review">needs review</Badge>}
-                        {item.hidden_from_advisor && <Badge className="badge-hidden">HIDDEN FROM ADVISOR</Badge>}
+                        {item.advisor_hidden && <Badge className="badge-hidden">HIDDEN FROM ADVISOR</Badge>}
                         {item.retired_at && (
                           <Badge className="badge-retired">RETIRED {new Date(item.retired_at).toLocaleDateString()}</Badge>
                         )}
@@ -1397,6 +1409,7 @@ export function BrowsePage() {
           flagged={flaggedItems.has(drawerItem)}
           onFlag={() => handleFlag(drawerItem)}
           hidden={drawerDetail.hidden_from_advisor ?? false}
+          hiddenBy={drawerDetail.advisor_hidden_by ?? null}
           onToggleHidden={() => handleToggleHidden(drawerItem)}
           analyzing={analyzing === drawerItem}
           onAnalyze={() => handleAnalyze(drawerItem)}

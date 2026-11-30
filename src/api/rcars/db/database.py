@@ -677,11 +677,6 @@ CREATE TABLE IF NOT EXISTS catalog_family_members (
 );
 CREATE INDEX IF NOT EXISTS idx_catalog_family_members_member ON catalog_family_members(member_content_id);
 
--- Curator "Hide from Advisor" flag (RHDPCD-2300). Advisor retrieval drops the
--- item and every member of its family; Browse and curator views still show it.
-ALTER TABLE content_entities ADD COLUMN IF NOT EXISTS hidden_from_advisor
-    BOOLEAN NOT NULL DEFAULT FALSE;
-
 -- Retirement history (RHDPCD-2331), step 1 of 2: a workflow that comes back
 -- keeps its row. revived_at set = closed because the item returned; NULL = the
 -- current workflow. Nothing reads these columns yet, so old code keeps working
@@ -722,6 +717,11 @@ END $$;
 -- The primary key now supplies id uniqueness, so step 1's index is redundant.
 DROP INDEX IF EXISTS uq_rw_id;
 CREATE INDEX IF NOT EXISTS idx_rw_content ON retirement_workflow(content_id);
+
+-- Curator "Hide from Advisor" flag (RHDPCD-2300). Advisor drops the item and
+-- every member of its family; Browse and curator views still show it.
+ALTER TABLE content_entities ADD COLUMN IF NOT EXISTS hidden_from_advisor
+    BOOLEAN NOT NULL DEFAULT FALSE;
 
 """
 
@@ -2356,30 +2356,6 @@ class Database:
                 "= COALESCE(ce.stage_key, ce.content_id))"
             )
 
-        # Curator hide (RHDPCD-2300). A hidden item and every member of its
-        # family disappear from Advisor. Family = same catalog_family_members
-        # row: the hidden item is the virtual CI, a member of the card's virtual
-        # CI, or a sibling member of it. Browse does not use this predicate.
-        hidden_filter = """
-                  AND NOT EXISTS (
-                      SELECT 1 FROM content_entities h
-                      WHERE h.hidden_from_advisor
-                        AND (
-                            h.content_id = ce.content_id
-                            OR EXISTS (
-                                SELECT 1 FROM catalog_family_members hd
-                                WHERE hd.virtual_content_id = h.content_id
-                                  AND hd.member_content_id = ce.content_id)
-                            OR EXISTS (
-                                SELECT 1 FROM catalog_family_members ha
-                                JOIN catalog_family_members hb
-                                  ON hb.virtual_content_id = ha.virtual_content_id
-                                WHERE ha.member_content_id = h.content_id
-                                  AND (hb.member_content_id = ce.content_id
-                                       OR hb.virtual_content_id = ce.content_id))
-                        )
-                  )"""
-
         sql = f"""
                   AND ce.retired_at IS NULL
                   AND ce.content_id NOT LIKE 'babylon:tests.%%'
@@ -2387,8 +2363,7 @@ class Database:
                   {stage_filter}
                   {zt_filter}
                   {scope_filter}
-                  {retiring_filter}
-                  {hidden_filter}"""
+                  {retiring_filter}"""
         return sql, [*ct_params, *stage_params, *scope_params]
 
     def search_embeddings(
@@ -2451,6 +2426,63 @@ class Database:
                 cur.execute(sql, params)
                 return cur.fetchall()
 
+    # Direct hide flags plus their family closure: a hidden item; the members of
+    # a hidden virtual CI; a virtual CI covering a hidden member; and the
+    # siblings of a hidden member. source_name is the item a curator hid.
+    _ADVISOR_HIDDEN_CLOSURE_SQL = """
+        WITH hidden AS (
+            SELECT content_id, display_name FROM content_entities
+            WHERE hidden_from_advisor
+        ),
+        closure AS (
+            SELECT content_id AS hidden_id, content_id AS source_id,
+                   display_name AS source_name
+              FROM hidden
+            UNION
+            SELECT fm.member_content_id, h.content_id, h.display_name
+              FROM hidden h
+              JOIN catalog_family_members fm
+                ON fm.virtual_content_id = h.content_id
+            UNION
+            SELECT fm.virtual_content_id, h.content_id, h.display_name
+              FROM hidden h
+              JOIN catalog_family_members fm
+                ON fm.member_content_id = h.content_id
+            UNION
+            SELECT m2.member_content_id, h.content_id, h.display_name
+              FROM hidden h
+              JOIN catalog_family_members fm
+                ON fm.member_content_id = h.content_id
+              JOIN catalog_family_members m2
+                ON m2.virtual_content_id = fm.virtual_content_id
+        )
+        SELECT DISTINCT hidden_id, source_id, source_name FROM closure
+        ORDER BY hidden_id, source_name
+    """
+
+    def get_hidden_advisor_content_ids(self) -> set[str]:
+        """Every content_id Advisor must not show as a card, from the direct flags."""
+        with self._pool.connection() as conn:
+            rows = conn.execute(self._ADVISOR_HIDDEN_CLOSURE_SQL).fetchall()
+        return {row["hidden_id"] for row in rows}
+
+    def get_advisor_hidden_sources(self, content_ids: list[str]) -> dict[str, str]:
+        """content_id -> display_name of the item whose flag hides it.
+
+        Effective visibility for Browse: an item can be hidden through another
+        item's flag. Two sources for one item resolve to the first by name.
+        """
+        if not content_ids:
+            return {}
+        wanted = set(content_ids)
+        with self._pool.connection() as conn:
+            rows = conn.execute(self._ADVISOR_HIDDEN_CLOSURE_SQL).fetchall()
+        sources: dict[str, str] = {}
+        for row in rows:
+            if row["hidden_id"] in wanted:
+                sources.setdefault(row["hidden_id"], row["source_name"])
+        return sources
+
     def get_family_covers(self, member_content_ids: list[str]) -> dict[str, list[str]]:
         """member content_id -> virtual CI content_ids whose family contains it.
 
@@ -2498,18 +2530,25 @@ class Database:
         self, content_ids: list[str], *, content_types: list[str] | None = None,
         stages: list[str] | None = None, include_zt: bool = True,
         scope_content_ids: list[str] | None = None, exclude_retiring: bool = True,
+        exclude_content_ids: list[str] | None = None,
     ) -> dict[str, dict]:
         """Of ``content_ids``, those that pass the same filters as an Advisor card.
 
         Returns content_id -> row with the same columns search_embeddings gives
         a hit (no similarity). Judged by _card_visibility_sql, the same
-        conditions as search_embeddings.
+        conditions as search_embeddings. ``exclude_content_ids`` also removes
+        items the caller must not treat as eligible (hidden families).
         """
         if not content_ids:
             return {}
         visibility_sql, visibility_params = self._card_visibility_sql(
             content_types=content_types, stages=stages, include_zt=include_zt,
             scope_content_ids=scope_content_ids, exclude_retiring=exclude_retiring)
+        exclude_sql = ""
+        exclude_params: list = []
+        if exclude_content_ids:
+            exclude_sql = "AND NOT (e.content_id = ANY(%s))"
+            exclude_params = [list(exclude_content_ids)]
         sql = f"""
             SELECT e.content_id, e.content_type, e.source,
                    ce.display_name, ce.is_hands_on, ce.status, ce.stage_key,
@@ -2524,9 +2563,11 @@ class Database:
             LEFT JOIN showroom_analysis sa ON sa.content_id = e.content_id
             WHERE TRUE
               {visibility_sql}
+              {exclude_sql}
         """
         with self._pool.connection() as conn:
-            rows = conn.execute(sql, [list(content_ids), *visibility_params]).fetchall()
+            rows = conn.execute(
+                sql, [list(content_ids), *visibility_params, *exclude_params]).fetchall()
         return {row["content_id"]: row for row in rows}
 
     def get_card_analysis(self, content_id: str) -> dict | None:
@@ -2652,14 +2693,19 @@ class Database:
                     (needed, content_id))
             conn.commit()
 
-    def set_hidden_from_advisor(self, content_id: str, hidden: bool) -> None:
-        """Set the curator flag that removes an item and its family from Advisor."""
-        with self._pool.connection() as conn:
-            conn.execute(
-                "UPDATE content_entities SET hidden_from_advisor = %s WHERE content_id = %s",
-                (hidden, content_id),
-            )
-            conn.commit()
+    def set_hidden_from_advisor(self, content_id: str, hidden: bool, *, conn=None) -> None:
+        """Set the curator flag that removes an item and its family from Advisor.
+
+        Joins the caller's transaction when ``conn`` is given, so the flag and
+        its action-log row commit together.
+        """
+        sql = "UPDATE content_entities SET hidden_from_advisor = %s WHERE content_id = %s"
+        if conn is not None:
+            conn.execute(sql, (hidden, content_id))
+            return
+        with self._pool.connection() as own:
+            own.execute(sql, (hidden, content_id))
+            own.commit()
 
     def set_curated_duration(self, content_id: str, duration_min: int | None, updated_by: str | None = None) -> None:
         with self._pool.connection() as conn:

@@ -140,7 +140,10 @@ def resolve_item(ref: str, db: Database, stages: list[str] | None = None,
     covers = db.get_family_covers([item["content_id"]])
     if not covers:
         return resolved
-    eligible = db.get_eligible_card_rows(covers[item["content_id"]], stages=stages)
+    # A hidden virtual CI never takes a member's reference (RHDPCD-2300).
+    eligible = db.get_eligible_card_rows(
+        covers[item["content_id"]], stages=stages,
+        exclude_content_ids=list(db.get_hidden_advisor_content_ids()))
     lifted = lift_to_covering(item["content_id"], covers, set(eligible))
     if lifted == [item["content_id"]]:
         return resolved

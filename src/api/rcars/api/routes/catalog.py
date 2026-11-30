@@ -105,7 +105,7 @@ async def list_catalog(
     platform_list = [p.strip() for p in platform.split(",")] if platform else None
     tdp_list = [t.strip() for t in tdp.split(",")] if tdp else None
 
-    return db.list_content_entities_filtered(
+    result = db.list_content_entities_filtered(
         search=search,
         content_types=content_type_list,
         stages=stage_list,
@@ -124,6 +124,12 @@ async def list_catalog(
         offset=offset,
         include_retired=include_retired,
     )
+    sources = db.get_advisor_hidden_sources([i["content_id"] for i in result["items"]])
+    for item in result["items"]:
+        source = sources.get(item["content_id"])
+        item["advisor_hidden"] = source is not None
+        item["advisor_hidden_by"] = source
+    return result
 
 
 @router.get(
@@ -262,6 +268,7 @@ async def get_catalog_item(identifier: str, request: Request, user: str = Depend
         raise HTTPException(status_code=404, detail="Catalog item not found")
     content_id = item["content_id"]
     retirement = db.get_sibling_retirement_status(content_id)
+    hidden_by = db.get_advisor_hidden_sources([content_id]).get(content_id)
 
     if item.get("source") == "portfolio_arch":
         repo = settings.osspa_examples_repo_url.removesuffix(".git")
@@ -275,6 +282,8 @@ async def get_catalog_item(identifier: str, request: Request, user: str = Depend
             "acl_groups": [],
             "reporting": None,
             "content_owner": None,
+            "advisor_hidden": hidden_by is not None,
+            "advisor_hidden_by": hidden_by,
             "source_url": (
                 f"{repo}/-/blob/{settings.osspa_examples_ref}/{detail_page}"
                 if detail_page else None
@@ -312,7 +321,9 @@ async def get_catalog_item(identifier: str, request: Request, user: str = Depend
 
     return {**item, **retirement, "analysis": analysis, "tags": tags,
             "workloads": workloads, "acl_groups": acl_groups,
-            "reporting": reporting, "content_owner": content_owner(item)}
+            "reporting": reporting, "content_owner": content_owner(item),
+            "advisor_hidden": hidden_by is not None,
+            "advisor_hidden_by": hidden_by}
 
 
 @router.get(
@@ -431,13 +442,16 @@ async def set_hidden_from_advisor(
     # The flag belongs to the item the curator clicked, not to its content owner:
     # Advisor hides the item's whole catalog family either way.
     content_id = _resolve_to_content_id(identifier, db)
-    db.set_hidden_from_advisor(content_id, body.hidden)
     item = db.get_babylon_item(content_id)
     ci_name = (item or {}).get("ci_name") or content_id
     if body.hidden:
-        db.log_action(ci_name, "advisor_hidden", user, "Hidden from Advisor results")
+        action, details = "advisor_hidden", "Hidden from Advisor results"
     else:
-        db.log_action(ci_name, "advisor_shown", user, "Shown in Advisor results")
+        action, details = "advisor_shown", "Shown in Advisor results"
+    # The flag and its audit row commit together (RHDPCD-2300).
+    with db.pool.connection() as conn, conn.transaction():
+        db.set_hidden_from_advisor(content_id, body.hidden, conn=conn)
+        db.log_action(ci_name, action, user, details, conn=conn)
     return {"status": "ok"}
 
 

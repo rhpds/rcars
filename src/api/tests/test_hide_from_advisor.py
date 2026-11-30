@@ -5,12 +5,14 @@ catalog family (RHDPCD-2297 identity). Browse keeps showing it. Curators set
 and clear the flag; every change is written to the action log with their email.
 """
 import os
+from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
 
 from rcars.api.app import create_app
 from rcars.config import Settings
+from rcars.services.recommender import vector_search
 from tests.showroom_helpers import db  # noqa: F401  (fixture)
 
 TEST_DB_URL = os.environ.get(
@@ -46,10 +48,17 @@ def embed(db, content_id):
             (content_id, vec))
 
 
-def search_ids(db):
-    hits = db.search_embeddings([0.01] * 768, limit=None, stages=["prod"],
-                                quality_threshold=0.0)
-    return {row["content_id"] for row in hits if row["content_id"].startswith(cid("search-"))}
+def eligible(db, content_ids):
+    """The eligible-card lookup as the Advisor calls it: hidden families excluded."""
+    return db.get_eligible_card_rows(
+        list(content_ids), exclude_content_ids=list(db.get_hidden_advisor_content_ids()))
+
+
+def run_search(db, monkeypatch, focus_ids, stages=("prod",)):
+    """Advisor vector phase for these items, with a real search and a fake embedding."""
+    monkeypatch.setattr(vector_search, "generate_embedding", lambda *a, **k: [0.01] * 768)
+    return vector_search.search("query", db, stages=list(stages), include_zt=True,
+                                scope_content_ids=list(focus_ids)).candidates
 
 
 def log_rows(db, ci_name):
@@ -63,21 +72,51 @@ def log_rows(db, ci_name):
 def test_hidden_item_is_not_eligible(db):
     lab = item(db, "hidden-lab.prod")
     db.set_hidden_from_advisor(lab, True)
-    assert db.get_eligible_card_rows([lab]) == {}
+    assert db.get_hidden_advisor_content_ids() == {lab}
+    assert eligible(db, [lab]) == {}
 
 
-def test_vector_search_drops_the_hidden_item_and_its_family(db):
+def test_vector_search_drops_the_hidden_item_and_its_family(db, monkeypatch):
     vci = item(db, "search-vci.prod")
     anchor = item(db, "search-anchor.prod")
     link(db, vci, anchor)
     embed(db, vci)
     embed(db, anchor)
 
-    assert search_ids(db) == {vci, anchor}
+    assert [c.content_id for c in run_search(db, monkeypatch, [vci, anchor])] == [vci]
 
     db.set_hidden_from_advisor(anchor, True)
 
-    assert search_ids(db) == set()
+    assert run_search(db, monkeypatch, [vci, anchor]) == []
+
+
+def test_hidden_virtual_ci_keeps_a_shared_anchor_for_another_family(db, monkeypatch):
+    """Hide V1; V2 shares V1's anchor. The anchor still scores V2, so V2 shows."""
+    v1 = item(db, "shared-v1.prod")
+    v2 = item(db, "shared-v2.prod")
+    anchor = item(db, "shared-anchor.prod")
+    link(db, v1, anchor)
+    link(db, v2, anchor)
+    embed(db, anchor)
+
+    db.set_hidden_from_advisor(v1, True)
+
+    cards = run_search(db, monkeypatch, [v1, v2, anchor])
+    assert [c.content_id for c in cards] == [v2]
+
+
+def test_hidden_family_anchor_is_never_a_standalone_card(db, monkeypatch):
+    """The shared anchor stays a scoring hit but not a card when no family may take it."""
+    v1 = item(db, "solo-v1.prod")
+    v2 = item(db, "solo-v2.prod", stage="dev")
+    anchor = item(db, "solo-anchor.prod")
+    link(db, v1, anchor)
+    link(db, v2, anchor)
+    embed(db, anchor)
+
+    db.set_hidden_from_advisor(v1, True)
+
+    assert run_search(db, monkeypatch, [v1, v2, anchor]) == []
 
 
 def test_hiding_one_member_hides_the_whole_family(db):
@@ -89,7 +128,8 @@ def test_hiding_one_member_hides_the_whole_family(db):
 
     db.set_hidden_from_advisor(anchor, True)
 
-    assert db.get_eligible_card_rows([vci, anchor, sibling]) == {}
+    assert db.get_hidden_advisor_content_ids() >= {vci, anchor, sibling}
+    assert eligible(db, [vci, anchor, sibling]) == {}
 
 
 def test_hiding_a_virtual_ci_hides_its_members(db):
@@ -99,7 +139,8 @@ def test_hiding_a_virtual_ci_hides_its_members(db):
 
     db.set_hidden_from_advisor(vci, True)
 
-    assert db.get_eligible_card_rows([vci, anchor]) == {}
+    assert db.get_hidden_advisor_content_ids() == {vci, anchor}
+    assert eligible(db, [vci, anchor]) == {}
 
 
 def test_other_families_stay_eligible(db):
@@ -113,15 +154,40 @@ def test_other_families_stay_eligible(db):
 
     db.set_hidden_from_advisor(hidden_member, True)
 
-    assert set(db.get_eligible_card_rows(
-        [hidden_vci, hidden_member, other_vci, other_member])) == {other_vci, other_member}
+    assert set(eligible(db, [hidden_vci, hidden_member, other_vci, other_member])) == {
+        other_vci, other_member}
+
+
+def test_effective_hidden_names_the_item_that_hides_it(db):
+    vci = item(db, "source-vci.prod")
+    anchor = item(db, "source-anchor.prod")
+    link(db, vci, anchor)
+
+    db.set_hidden_from_advisor(vci, True)
+
+    assert db.get_advisor_hidden_sources([anchor]) == {anchor: "source-vci.prod"}
+
+
+def test_clearing_one_hide_keeps_another_active_hide(db):
+    v1 = item(db, "two-v1.prod")
+    v2 = item(db, "two-v2.prod")
+    anchor = item(db, "two-anchor.prod")
+    link(db, v1, anchor)
+    link(db, v2, anchor)
+    db.set_hidden_from_advisor(v1, True)
+    db.set_hidden_from_advisor(v2, True)
+
+    db.set_hidden_from_advisor(v1, False)
+
+    assert anchor in db.get_hidden_advisor_content_ids()
 
 
 def test_clearing_the_flag_restores_eligibility(db):
     lab = item(db, "hidden-restore.prod")
     db.set_hidden_from_advisor(lab, True)
     db.set_hidden_from_advisor(lab, False)
-    assert set(db.get_eligible_card_rows([lab])) == {lab}
+    assert db.get_hidden_advisor_content_ids() == set()
+    assert set(eligible(db, [lab])) == {lab}
 
 
 # ── Curator endpoint: role gate and action log ──
@@ -135,7 +201,7 @@ def curator_client(db):  # noqa: F811  (depends on the isolation db fixture)
         curator_emails_str="curator@redhat.com",
         admin_emails_str="",
     )
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings), raise_server_exceptions=False) as client:
         yield client
 
 
@@ -148,7 +214,7 @@ def user_client(db):  # noqa: F811
         curator_emails_str="curator@redhat.com",
         admin_emails_str="",
     )
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings), raise_server_exceptions=False) as client:
         yield client
 
 
@@ -190,3 +256,42 @@ def test_non_curator_cannot_change_the_flag(user_client, db):
     assert resp.status_code == 403
     assert db.get_content_entity(lab)["hidden_from_advisor"] is False
     assert log_rows(db, f"{P}endpoint-denied.prod") == []
+
+
+def test_failed_action_log_rolls_back_the_flag(curator_client, db, monkeypatch):
+    lab = item(db, "endpoint-rollback.prod")
+    monkeypatch.setattr(curator_client.app.state.db, "log_action",
+                        Mock(side_effect=RuntimeError("boom")))
+
+    resp = curator_client.put(
+        f"/api/v1/catalog/{P}endpoint-rollback.prod/hide-from-advisor", json={"hidden": True})
+
+    assert resp.status_code == 500
+    assert db.get_content_entity(lab)["hidden_from_advisor"] is False
+
+
+def test_browse_list_marks_an_item_hidden_by_its_family(curator_client, db):
+    vci = item(db, "list-vci.prod")
+    anchor = item(db, "list-anchor.prod")
+    link(db, vci, anchor)
+    db.set_hidden_from_advisor(vci, True)
+
+    resp = curator_client.get("/api/v1/catalog", params={"limit": 2000})
+
+    assert resp.status_code == 200
+    items = {i["content_id"]: i for i in resp.json()["items"]}
+    assert items[anchor]["advisor_hidden"] is True
+    assert items[anchor]["advisor_hidden_by"] == "list-vci.prod"
+
+
+def test_detail_reports_the_item_that_hides_it(curator_client, db):
+    vci = item(db, "detail-vci.prod")
+    anchor = item(db, "detail-anchor.prod")
+    link(db, vci, anchor)
+    db.set_hidden_from_advisor(vci, True)
+
+    resp = curator_client.get(f"/api/v1/catalog/{P}detail-anchor.prod")
+
+    assert resp.status_code == 200
+    assert resp.json()["advisor_hidden"] is True
+    assert resp.json()["advisor_hidden_by"] == "detail-vci.prod"
