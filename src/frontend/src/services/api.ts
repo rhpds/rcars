@@ -298,7 +298,7 @@ export const api = {
 
   // Retirement workflows
   getRetirementWorkflow: (baseName: string) =>
-    request<{ workflow: RetirementWorkflow | null; metrics: Record<string, unknown> | null; metrics_window: string | null }>(`/analysis/retirement/workflow/${encodeURIComponent(baseName)}`),
+    request<{ workflow: RetirementWorkflow | null; metrics: Record<string, unknown> | null; metrics_window: string | null; history?: RetirementWorkflow[] }>(`/analysis/retirement/workflow/${encodeURIComponent(baseName)}`),
 
   reviewRetirementItem: (baseName: string) =>
     request<{ status: string; workflow: RetirementWorkflow }>(`/analysis/retirement/workflow/${encodeURIComponent(baseName)}/review`, { method: 'PUT' }),
@@ -444,6 +444,7 @@ export const api = {
 };
 
 export interface RetirementWorkflow {
+  id?: number
   catalog_base_name: string
   content_id: string
   status: string
@@ -470,6 +471,8 @@ export interface RetirementWorkflow {
   cancellation_requested_at?: string | null
   jira_closed_at?: string | null
   cleanup_error?: string | null
+  revived_at?: string | null
+  revived_reason?: string | null
   created_at: string
   updated_at: string
 }

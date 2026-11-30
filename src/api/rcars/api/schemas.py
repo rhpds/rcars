@@ -225,6 +225,10 @@ class WorkflowGetResponse(BaseModel):
     workflow: dict | None = None
     metrics: dict | None = None
     metrics_window: str | None = None
+    history: list[dict] = Field(
+        default_factory=list,
+        description="Revived (past) workflows of the same catalog family, oldest first",
+    )
 
 
 class StartRetirementResponse(BaseModel):

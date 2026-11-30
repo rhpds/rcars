@@ -226,7 +226,10 @@ def test_jira_events_of_a_second_workflow_are_a_separate_stream(db):
     history = _insert_history_row(db, PROD)
     current = db.upsert_retirement_workflow(PROD, {"jira_key": "RHDPCD-9002", "step_retired_at": "NOW()"})
 
-    at = datetime.now(timezone.utc)
+    # Derive event time from the workflow's own DB timestamp, as production
+    # does. Using datetime.now() mixes the host clock with the DB cutoff, so a
+    # sub-second clock skew could put `at` before the workflow's tracking start.
+    at = current["jira_event_tracking_started_at"] + timedelta(seconds=5)
     old_event = build_jira_event(dict(history), "workflow_completed", at)
     new_event = build_jira_event(dict(current), "workflow_completed", at)
 
