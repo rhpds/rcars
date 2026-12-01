@@ -71,6 +71,8 @@
   --badge-retired-text: #8c6800;
   --badge-review-bg: #fef3d5;
   --badge-review-text: #8c6800;
+  --badge-hidden-bg: #e8ecf2;
+  --badge-hidden-text: #4a5568;
 
   --error-bg: #fde8e8;
   --error-border: rgba(198, 40, 40, 0.3);

@@ -158,6 +158,7 @@ Curator controls are available in the **Browse page** (not the Advisor page). If
 - **Add notes** — free-text observations visible on the Browse page.
 - **Set curated duration** — override the AI-estimated duration with a known value (in minutes). Curated durations are labeled "(estimated)" on rec cards and in Browse; AI guesses are labeled "(AI estimate)". Only curated durations affect duration-based scoring penalties.
 - **Flag for review** — marks an item as needing attention. Flagged items appear in the "Needs review" filter.
+- **Hide from Advisor** — removes an item and every member of its catalog family from Advisor results. Browse still shows it with a HIDDEN FROM ADVISOR badge. The Edit drawer names the item whose hide covers it; clear that item's flag to bring the family back.
 - **Re-analyze** — trigger a fresh Showroom scan for a single item.
 - **Override Showroom URL** — point to a different git repository for Showroom content.
 - **Set content path** — override the default Antora content path for a Showroom repository.

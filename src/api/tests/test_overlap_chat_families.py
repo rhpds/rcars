@@ -403,6 +403,22 @@ async def test_overlap_table_block_has_the_family_neighbours(db):
     assert {n["content_id"] for n in out.blocks[1].data["neighbors"]} == expected
 
 
+def test_overlap_neighbors_skip_hidden_items_before_the_limit(db):
+    from rcars.services.chat.handlers import overlap_neighbors
+    virtual = add(db, "published.lab.prod")
+    member = add(db, "agd-v2.lab.prod")
+    hidden = add(db, "hidden-neighbor.prod")
+    visible = add(db, "visible-neighbor.prod")
+    link(db, virtual, member)
+    generate_overlap_candidates(db.pool)
+    db.set_hidden_from_advisor(hidden, True)
+
+    # Both score the same; "hidden" sorts first and would win the single slot.
+    _, neighbors = overlap_neighbors(db, virtual, ["prod"], limit=1)
+
+    assert [n["content_id"] for n in neighbors] == [visible]
+
+
 def test_overlap_neighbors_is_the_one_shared_lookup(db):
     from rcars.services.chat.handlers import overlap_neighbors
     virtual, member, expected = _family_with_pairs_on_the_member(db)

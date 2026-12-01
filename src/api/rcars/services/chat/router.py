@@ -140,7 +140,10 @@ def resolve_item(ref: str, db: Database, stages: list[str] | None = None,
     covers = db.get_family_covers([item["content_id"]])
     if not covers:
         return resolved
-    eligible = db.get_eligible_card_rows(covers[item["content_id"]], stages=stages)
+    # A hidden virtual CI never takes a member's reference (RHDPCD-2300).
+    eligible = db.get_eligible_card_rows(
+        covers[item["content_id"]], stages=stages,
+        exclude_content_ids=list(db.get_hidden_advisor_content_ids()))
     lifted = lift_to_covering(item["content_id"], covers, set(eligible))
     if lifted == [item["content_id"]]:
         return resolved
@@ -153,33 +156,50 @@ def _resolve_item_by_name(ref: str, db: Database, stages: list[str],
                           embed_fn=None) -> dict:
     """LB regex → name keyword overlap → embedding guesses.
     The router's belief that an item exists is never trusted."""
+    # A hidden item is never resolved or offered, on any path (RHDPCD-2300).
+    hidden = db.get_hidden_advisor_content_ids()
+    stale_chip = False  # a pre-routed chip whose item is now hidden
     if ref.startswith("content_id:"):  # pre-routed chip fast-path
         cid = ref.removeprefix("content_id:")
         item = db.get_babylon_item(cid) or db.get_content_entity(cid)
-        if item:
+        if item and item["content_id"] not in hidden:
             return {"item": item}
-    m = _LB_RE.search(ref)
-    if m:
-        item = db.find_catalog_item_by_display_name_prefix(f"LB{m.group(1)}%", stages=stages)
-        if item:
-            return {"item": item}
-    exact = db.find_catalog_item_by_name(ref, stages=stages)
-    if exact:
-        return {"item": exact}
-    words = _expand_vocab_aliases({w.lower() for w in re.findall(r"[a-zA-Z]{3,}", ref)} - STOP_WORDS)
-    if len(words) >= 2:
-        item = db.find_catalog_item_by_keyword_overlap(words, stages=stages, min_overlap=3)
-        if item:
-            item_name = (item.get("display_name") or "").lower()
-            if item_name and (item_name in ref.lower() or ref.lower() in item_name):
+        stale_chip = bool(item)
+    # Name matching on a "content_id:" ref would match other items by word
+    # overlap, so a stale chip goes straight to the filtered suggestions.
+    if not stale_chip:
+        m = _LB_RE.search(ref)
+        if m:
+            item = db.find_catalog_item_by_display_name_prefix(f"LB{m.group(1)}%", stages=stages)
+            if item and item["content_id"] not in hidden:
                 return {"item": item}
-            ties = _find_keyword_ties(db, words, item, stages)
-            if ties:
-                return {"guesses": ties}
-            return {"item": item}
+        exact = db.find_catalog_item_by_name(ref, stages=stages)
+        if exact and exact["content_id"] not in hidden:
+            return {"item": exact}
+        words = _expand_vocab_aliases({w.lower() for w in re.findall(r"[a-zA-Z]{3,}", ref)} - STOP_WORDS)
+        if len(words) >= 2:
+            item = db.find_catalog_item_by_keyword_overlap(words, stages=stages, min_overlap=3)
+            if item:
+                item_name = (item.get("display_name") or "").lower()
+                if item_name and (item_name in ref.lower() or ref.lower() in item_name):
+                    # Keyword resolution never resolves to a hidden item; fall
+                    # through to the filtered embedding suggestions instead.
+                    if item["content_id"] not in hidden:
+                        return {"item": item}
+                else:
+                    ties = [t for t in (_find_keyword_ties(db, words, item, stages) or [])
+                            if t["content_id"] not in hidden]
+                    if ties:
+                        return {"guesses": ties}
+                    if item["content_id"] not in hidden:
+                        return {"item": item}
     embed = embed_fn or generate_embedding
-    guesses = db.search_embeddings(embed(ref, prefix="search_query"),
-                                   limit=3, stages=stages, exclude_retiring=False)
+    # Fetch past the hidden items, then cut to the 3 suggestions, so they never
+    # use up a clarification slot (RHDPCD-2300).
+    candidates = db.search_embeddings(embed(ref, prefix="search_query"),
+                                      limit=3 + len(hidden), stages=stages,
+                                      exclude_retiring=False)
+    guesses = [g for g in candidates if g["content_id"] not in hidden][:3]
     ref_lower = ref.lower()
     for g in guesses:
         g_name = (g.get("display_name") or "").lower()

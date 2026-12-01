@@ -56,6 +56,7 @@ def collapse_to_cards(
     eligible_rows: dict[str, dict],
     stages: list[str],
     content_hash_of: Callable[[str], str | None],
+    hidden: frozenset[str] = frozenset(),
 ) -> tuple[list[dict], CollapseStats]:
     """Turn vector hits into one card per family and per stage-copy group.
 
@@ -68,6 +69,8 @@ def collapse_to_cards(
     stages: the stages the user selected.
     content_hash_of: content_id -> hash of its displayed analysis (used only for
         stage-copy merging, only when needed).
+    hidden: curator-hidden content_ids (RHDPCD-2300). A hidden hit may still
+        score an eligible virtual CI, but it never becomes a card.
 
     Returns cards sorted by score, best first, plus the stats.
     """
@@ -87,6 +90,12 @@ def collapse_to_cards(
         for vci in eligible:
             # A virtual CI that was itself a hit keeps its own row (its own analysis hash).
             _best(cards, hit_by_id.get(vci) or eligible_rows[vci], score, cid)
+
+    # Drop hidden cards after the family lift (their hit may already have scored
+    # an eligible virtual CI) and before the stage-copy merge. Otherwise a hidden
+    # prod copy wins the merge and removes its visible event copy.
+    if hidden:
+        cards = {cid: card for cid, card in cards.items() if cid not in hidden}
 
     merged, merged_pairs = list(cards.values()), []
     if len(stages) > 1:

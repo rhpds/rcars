@@ -155,6 +155,20 @@ hits are the same card. It is pure: rows in, rows out. The SQL lookups live in
 Overlap and chat use the same tables. A virtual CI and its own member are never
 an overlap pair. Chat lifts a member to its covering virtual CI.
 
+## Hide from Advisor
+
+A curator can hide one catalog item from Advisor with the "Hide from Advisor"
+toggle in a Browse item's Edit drawer. The flag is
+`content_entities.hidden_from_advisor`. Advisor retrieval
+(`_card_visibility_sql` in `db/database.py`) drops the item and every member
+of its family: a hidden virtual CI hides its members, and a hidden member
+hides its covering virtual CI and its siblings. Browse and curator views still
+list hidden items, with a badge.
+
+The flag changes in `PUT /api/v1/catalog/{identifier}/hide-from-advisor`
+(curator only). Each set or clear writes an `analysis_log` row
+(`advisor_hidden` / `advisor_shown`) with the curator's email.
+
 ## Invariant
 
 A finished Advisor result must satisfy all of these:

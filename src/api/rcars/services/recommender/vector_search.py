@@ -169,20 +169,29 @@ def _collapse_families(db, rows, *, stages, include_zt, content_types, scope_con
 
     ``excluded`` (a "similar to X" exclusion set) are never eligible as the virtual CI
     that absorbs a member: a sibling component then shows as itself.
+
+    Curator-hidden items stay in ``rows`` as scoring evidence: an anchor shared
+    by another family must still lift its hit to that eligible virtual CI. They
+    are never eligible themselves and never become cards, and the stage-copy
+    merge only sees visible copies.
     """
+    hidden = db.get_hidden_advisor_content_ids()
     covers = db.get_family_covers([r["content_id"] for r in rows])
     candidate_vcis = sorted({v for vcis in covers.values() for v in vcis})
     eligible_rows = {
         cid: vci_row for cid, vci_row in db.get_eligible_card_rows(
             candidate_vcis, content_types=content_types, stages=stages, include_zt=include_zt,
-            scope_content_ids=scope_content_ids).items()
+            scope_content_ids=scope_content_ids,
+            exclude_content_ids=list(hidden)).items()
         if not _is_excluded(db, vci_row) and cid not in excluded
     }
 
     def displayed_hash(content_id):
         return ((db.get_card_analysis(content_id) or {}).get("content_hash"))
 
-    return collapse_to_cards(rows, covers, eligible_rows, stages, displayed_hash)
+    cards, collapse = collapse_to_cards(
+        rows, covers, eligible_rows, stages, displayed_hash, hidden=frozenset(hidden))
+    return cards, collapse
 
 
 def _owner_scope_ids(db, scope_content_ids: list[str] | None) -> list[str] | None:

@@ -10,8 +10,8 @@ import { WorkflowDrawer, type WorkflowItem } from '../components/performance/Wor
 import { fmtTargetDate, isInProgress, isRecommended } from '../components/performance/RetirementBadge'
 import {
   contentTypeParam, isArchitecture, isZtItem, itemKey, assetTypeLabel, retirementBaseName,
-  architectureDetailUrl, architectureSubline, toggleValue,
-  type ContentFormat,
+  architectureDetailUrl, architectureSubline, toggleValue, advisorHideToggle,
+  type ContentFormat, type AdvisorVisibilityStatus,
 } from './browse/helpers'
 import { labelDisplay } from '../utils/labelFilters'
 
@@ -40,6 +40,9 @@ interface CatalogItem {
   is_published?: boolean
   is_stale?: boolean
   enrichment_review_needed?: boolean
+  hidden_from_advisor?: boolean
+  advisor_hidden?: boolean
+  advisor_hidden_by?: string | null
   is_agd_v2?: boolean
   agd_config?: string | null
   cloud_provider?: string | null
@@ -86,6 +89,9 @@ interface ItemDetail {
   content_owner?: string | null
   content_path: string | null
   showroom_url_override: string | null
+  hidden_from_advisor?: boolean
+  advisor_hidden?: boolean
+  advisor_hidden_by?: string | null
   scan_error_class: string | null
   scan_error: string | null
   scan_failed_at: string | null
@@ -255,6 +261,12 @@ function CuratorDrawer({
   onContentPathSave,
   flagged,
   onFlag,
+  hidden,
+  hiddenBy,
+  hiddenStatus,
+  hiddenError,
+  onToggleHidden,
+  onRetryHidden,
   analyzing,
   onAnalyze,
   onClose,
@@ -285,6 +297,12 @@ function CuratorDrawer({
   onContentPathSave: () => Promise<void>
   flagged: boolean
   onFlag: () => void
+  hidden: boolean
+  hiddenBy: string | null
+  hiddenStatus: AdvisorVisibilityStatus
+  hiddenError: string
+  onToggleHidden: () => void
+  onRetryHidden: () => void
   analyzing: boolean
   onAnalyze: () => void
   onClose: () => void
@@ -293,6 +311,7 @@ function CuratorDrawer({
   const [savedUrl, setSavedUrl] = useState(false)
   const [savedPath, setSavedPath] = useState(false)
   const [savedSource, setSavedSource] = useState(false)
+  const hideToggle = advisorHideToggle(hidden, hiddenBy, hiddenStatus)
   const [sourceError, setSourceError] = useState('')
   const flashSave = (setter: (v: boolean) => void) => { setter(true); setTimeout(() => setter(false), 1500) }
   const saveAnalysisSource = () => {
@@ -452,6 +471,27 @@ function CuratorDrawer({
 
           {/* Actions */}
           <div className="browse-drawer-actions">
+            {hiddenBy && !hidden && (
+              <div className="browse-drawer-help" style={{ opacity: 0.7, fontSize: '0.85em' }}>
+                Hidden from Advisor by {hiddenBy}.
+              </div>
+            )}
+            {hiddenError && (
+              <div role="alert" style={{ color: 'var(--pf-t--global--text--color--status--danger--default, #c9190b)', fontSize: '0.9em' }}>
+                {hiddenError}
+              </div>
+            )}
+            <button
+              className="browse-btn-action"
+              onClick={onToggleHidden}
+              disabled={hideToggle.disabled}
+              title="Hidden items and their whole catalog family leave Advisor results."
+            >
+              {hideToggle.label}
+            </button>
+            {hiddenStatus === 'error' && (
+              <button className="browse-btn-action" onClick={onRetryHidden}>Retry</button>
+            )}
             <button
               className="browse-btn-action"
               onClick={onFlag}
@@ -557,6 +597,9 @@ export function BrowsePage() {
 
   // Curator editing state
   const [drawerItem, setDrawerItem] = useState<string | null>(null)
+  const [drawerVisibility, setDrawerVisibility] = useState<AdvisorVisibilityStatus>('loading')
+  const [hiddenSaveError, setHiddenSaveError] = useState('')
+  const drawerRequestRef = useRef<string | null>(null)
   // Base components merged into a published CI are hidden from Performance
   // and Non-Prod, so Browse is where curators start their retirement.
   const [retireItem, setRetireItem] = useState<WorkflowItem | null>(null)
@@ -850,6 +893,42 @@ export function BrowsePage() {
     fetchItems(page)
   }
 
+  const refreshDrawerVisibility = async (ciName: string) => {
+    // Only the CURRENT drawer request may unlock the toggle. A late response
+    // for a drawer the curator already left must not.
+    drawerRequestRef.current = ciName
+    setDrawerVisibility('loading')
+    try {
+      const detail = await api.getCatalogItem(ciName) as ItemDetail
+      setItemDetails(prev => ({ ...prev, [ciName]: detail }))
+      if (drawerRequestRef.current === ciName) setDrawerVisibility('ready')
+    } catch {
+      if (drawerRequestRef.current === ciName) setDrawerVisibility('error')
+    }
+  }
+
+  const handleToggleHidden = async (ciName: string) => {
+    const next = !itemDetails[ciName]?.hidden_from_advisor
+    setHiddenSaveError('')
+    try {
+      await api.setHiddenFromAdvisor(ciName, next)
+      fetchItems(page)
+      await refreshDrawerVisibility(ciName)
+    } catch (err) {
+      setHiddenSaveError(err instanceof Error ? err.message : 'Could not save Advisor visibility')
+      // Reload the true visibility, then keep the toggle locked behind Retry.
+      await refreshDrawerVisibility(ciName)
+      setDrawerVisibility('error')
+    }
+  }
+
+  const handleOpenDrawer = async (ciName: string) => {
+    setDrawerItem(ciName)
+    setHiddenSaveError('')
+    // Family visibility can change through another item's flag; read it fresh.
+    await refreshDrawerVisibility(ciName)
+  }
+
   /* ── Render ── */
 
   const drawerDetail = drawerItem ? itemDetails[drawerItem] : null
@@ -1033,6 +1112,7 @@ export function BrowsePage() {
                         {isArch && <Badge className="badge-v2">{assetTypeLabel(item.asset_type)}</Badge>}
                         {!isArch && item.scan_status === 'failed' && <Badge className="badge-failed">FAILED</Badge>}
                         {item.enrichment_review_needed && <Badge className="badge-review">needs review</Badge>}
+                        {item.advisor_hidden && <Badge className="badge-hidden">HIDDEN FROM ADVISOR</Badge>}
                         {item.retired_at && (
                           <Badge className="badge-retired">RETIRED {new Date(item.retired_at).toLocaleDateString()}</Badge>
                         )}
@@ -1052,7 +1132,7 @@ export function BrowsePage() {
                       </div>
                     </div>
                     {(auth.isCurator || auth.isAdmin) && isExpanded && detail && (
-                      <button className="browse-btn-action" onClick={() => setDrawerItem(key)}>
+                      <button className="browse-btn-action" onClick={() => handleOpenDrawer(key)}>
                         Edit
                       </button>
                     )}
@@ -1374,6 +1454,15 @@ export function BrowsePage() {
           onContentPathSave={() => handleSetContentPath(drawerItem)}
           flagged={flaggedItems.has(drawerItem)}
           onFlag={() => handleFlag(drawerItem)}
+          hidden={drawerDetail.hidden_from_advisor ?? false}
+          hiddenBy={drawerDetail.advisor_hidden_by ?? null}
+          hiddenStatus={drawerVisibility}
+          hiddenError={hiddenSaveError}
+          onToggleHidden={() => handleToggleHidden(drawerItem)}
+          onRetryHidden={() => {
+            setHiddenSaveError('')
+            void refreshDrawerVisibility(drawerItem)
+          }}
           analyzing={analyzing === drawerItem}
           onAnalyze={() => handleAnalyze(drawerItem)}
           onClose={() => setDrawerItem(null)}

@@ -65,6 +65,8 @@
   --badge-retired-text: #cc9966;
   --badge-review-bg: #4a3a1a;
   --badge-review-text: #e8a838;
+  --badge-hidden-bg: #2f3542;
+  --badge-hidden-text: #aab4c8;
 
   --error-bg: #2a1515;
   --error-border: #5a2020;

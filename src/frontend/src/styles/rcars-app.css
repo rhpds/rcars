@@ -1243,6 +1243,7 @@ details.ca-band-section:not([open]) > .ca-band-header {
 .badge-failed { background: var(--badge-failed-bg); color: var(--badge-failed-text); }
 .badge-retired { background: var(--badge-retired-bg); color: var(--badge-retired-text); }
 .badge-review { background: var(--badge-review-bg); color: var(--badge-review-text); }
+.badge-hidden { background: var(--badge-hidden-bg); color: var(--badge-hidden-text); }
 
 /* ── Action button ── */
 .browse-btn-action {

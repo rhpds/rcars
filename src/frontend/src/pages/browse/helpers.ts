@@ -20,6 +20,25 @@ export function contentTypeParam(formats: Set<ContentFormat>): string {
   return types.join(',')
 }
 
+export type AdvisorVisibilityStatus = 'loading' | 'ready' | 'error'
+
+export interface AdvisorHideToggle {
+  label: string
+  disabled: boolean
+}
+
+/** The Browse hide action. Enabled only after the drawer's CURRENT visibility
+ *  request succeeded, so a failed refresh cannot act on stale cached state. */
+export function advisorHideToggle(
+  hidden: boolean, hiddenBy: string | null, status: AdvisorVisibilityStatus,
+): AdvisorHideToggle {
+  if (status === 'loading') return { label: 'Checking visibility...', disabled: true }
+  if (status === 'error') return { label: 'Visibility unavailable', disabled: true }
+  if (hidden) return { label: 'Show in Advisor', disabled: false }
+  if (hiddenBy) return { label: 'Hidden from Advisor', disabled: true }
+  return { label: 'Hide from Advisor', disabled: false }
+}
+
 /** content_id is present on every row, Babylon included; ci_name is not. */
 export function itemKey(item: KeyableItem): string {
   return item.content_id || item.ci_name || ''

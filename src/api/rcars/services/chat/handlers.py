@@ -189,12 +189,14 @@ def overlap_neighbors(db: Database, cid: str, stages: list[str], limit: int) -> 
                  LEFT JOIN babylon_items bi ON bi.content_id = ce.content_id
                  WHERE (oc.content_id_a = ANY(%(group)s) OR oc.content_id_b = ANY(%(group)s))
                    AND NOT (oc.content_id_a = ANY(%(group)s) AND oc.content_id_b = ANY(%(group)s))
+                   AND NOT (ce.content_id = ANY(%(hidden)s))
                  {stage_clause}
                  ORDER BY ce.content_id, oc.shared_products DESC, oc.shared_topics DESC
                ) one_per_neighbor
                ORDER BY shared_products DESC, shared_topics DESC, neighbor_id
                LIMIT %(limit)s""",
-            {"group": group, "stages": stages, "limit": limit},
+            {"group": group, "stages": stages, "limit": limit,
+             "hidden": list(db.get_hidden_advisor_content_ids())},
         ).fetchall()
     neighbors = []
     for r in rows:
