@@ -380,6 +380,24 @@ def test_hidden_item_does_not_resolve_by_exact_name_lb_or_content_id(db, monkeyp
         assert "item" not in resolved, ref
 
 
+def test_stale_chip_for_hidden_item_does_not_match_other_items_by_name(db, monkeypatch):
+    from rcars.services.chat.router import _resolve_item_by_name
+    visible = item(db, "stale-visible.prod", display="Zorblax Stalechip Workshop")
+    hidden = item(db, "stale-hidden.prod", display="Quuxinator Stalechip Hidden")
+    db.set_hidden_from_advisor(hidden, True)
+    monkeypatch.setattr(db, "search_embeddings", lambda *a, **k: [])
+    seen = []
+    monkeypatch.setattr(db, "find_catalog_item_by_keyword_overlap",
+                        lambda *a, **k: seen.append(1) or {"content_id": visible, "display_name": "x"})
+
+    resolved = _resolve_item_by_name(
+        f"content_id:{hidden}", db, ["prod"], embed_fn=lambda *a, **k: [0.01] * 768)
+
+    assert "item" not in resolved
+    assert resolved["guesses"] == []
+    assert not seen
+
+
 def test_detail_reports_the_item_that_hides_it(curator_client, db):
     vci = item(db, "detail-vci.prod")
     anchor = item(db, "detail-anchor.prod")
