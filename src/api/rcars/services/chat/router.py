@@ -156,21 +156,21 @@ def _resolve_item_by_name(ref: str, db: Database, stages: list[str],
                           embed_fn=None) -> dict:
     """LB regex → name keyword overlap → embedding guesses.
     The router's belief that an item exists is never trusted."""
+    # A hidden item is never resolved or offered, on any path (RHDPCD-2300).
+    hidden = db.get_hidden_advisor_content_ids()
     if ref.startswith("content_id:"):  # pre-routed chip fast-path
         cid = ref.removeprefix("content_id:")
         item = db.get_babylon_item(cid) or db.get_content_entity(cid)
-        if item:
+        if item and item["content_id"] not in hidden:
             return {"item": item}
     m = _LB_RE.search(ref)
     if m:
         item = db.find_catalog_item_by_display_name_prefix(f"LB{m.group(1)}%", stages=stages)
-        if item:
+        if item and item["content_id"] not in hidden:
             return {"item": item}
     exact = db.find_catalog_item_by_name(ref, stages=stages)
-    if exact:
+    if exact and exact["content_id"] not in hidden:
         return {"item": exact}
-    # "Did you mean" must never offer a curator-hidden item (RHDPCD-2300).
-    hidden = db.get_hidden_advisor_content_ids()
     words = _expand_vocab_aliases({w.lower() for w in re.findall(r"[a-zA-Z]{3,}", ref)} - STOP_WORDS)
     if len(words) >= 2:
         item = db.find_catalog_item_by_keyword_overlap(words, stages=stages, min_overlap=3)

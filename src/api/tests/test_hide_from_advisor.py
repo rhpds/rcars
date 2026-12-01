@@ -368,6 +368,18 @@ def test_hidden_items_do_not_take_the_suggestion_slots(db, monkeypatch):
     assert [g["content_id"] for g in resolved["guesses"]] == [rows[3]["content_id"]]
 
 
+def test_hidden_item_does_not_resolve_by_exact_name_lb_or_content_id(db, monkeypatch):
+    from rcars.services.chat.router import _resolve_item_by_name
+    hidden = item(db, "early-hidden.prod", display="LB9917 Zorblax Early Hidden")
+    db.set_hidden_from_advisor(hidden, True)
+    monkeypatch.setattr(db, "search_embeddings", lambda *a, **k: [])
+    embed = lambda *a, **k: [0.01] * 768
+
+    for ref in ("LB9917 Zorblax Early Hidden", "LB9917", f"content_id:{hidden}"):
+        resolved = _resolve_item_by_name(ref, db, ["prod"], embed_fn=embed)
+        assert "item" not in resolved, ref
+
+
 def test_detail_reports_the_item_that_hides_it(curator_client, db):
     vci = item(db, "detail-vci.prod")
     anchor = item(db, "detail-anchor.prod")
